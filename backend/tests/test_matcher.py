@@ -1,11 +1,11 @@
 import pytest
 
-from app import embeddings, matcher
-from app.models import ParsedCV, ParsedJob, WorkExperienceItem
+from app.core.models import ParsedCV, ParsedJob, WorkExperienceItem
+from app.matching import embeddings, matcher
 
 
 def _fake_llm(response, captured=None):
-    def _call(system_prompt, user_content, max_tokens=2000):
+    def _call(system_prompt, user_content, max_completion_tokens=2000):
         if captured is not None:
             captured["payload"] = user_content
         return response
@@ -44,7 +44,7 @@ def test_missing_llm_fields_fall_back_to_defaults(no_embedding_model, monkeypatc
     assert result.llm_score == 0.0
     assert result.final_score == 20.0  # only the embedding part: 0.4*50
     assert result.strengths == [] and result.concerns == []
-    assert result.explanation == "" and result.recommendation == ""
+    assert result.explanation == "" and result.recommendation == "Chưa phù hợp"
 
 
 def test_llm_text_fields_are_passed_through(no_embedding_model, monkeypatch, sample_cv, sample_job):

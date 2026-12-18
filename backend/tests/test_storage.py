@@ -1,8 +1,7 @@
-import sqlite3
-
+from psycopg import errors as pg_errors
 import pytest
 
-from app import storage
+from app.job import storage
 
 from .conftest import make_match
 
@@ -92,5 +91,5 @@ def test_delete_job_also_deletes_its_candidates(tmp_db, sample_job, sample_cv):
 
 
 def test_foreign_key_is_enforced(tmp_db, sample_cv):
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(pg_errors.ForeignKeyViolation):
         storage.add_candidate("no-such-job", "a.txt", sample_cv, make_match())

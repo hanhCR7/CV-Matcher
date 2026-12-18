@@ -1,7 +1,8 @@
 import pytest
 
-from app import extractor, matcher
-from app.models import ParsedCV, ParsedJob
+from app.core.models import ParsedCV, ParsedJob
+from app.document import extractor
+from app.matching import matcher
 
 from .conftest import make_match
 
@@ -41,7 +42,11 @@ def _create_job(client, **payload):
 def test_health(client):
     resp = client.get("/api/health")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok", "embedding_model_available": False}
+    assert resp.json() == {
+        "status": "ok",
+        "database_available": True,
+        "embedding_model_available": False,
+    }
 
 
 # ------------------------------------------------------------------ jobs ----
@@ -77,6 +82,16 @@ def test_create_job_from_uploaded_file(client):
     assert resp.status_code == 200
     assert resp.json()["title"] == "Parsed Title"
     assert resp.json()["raw_text"] == "Need a dev"
+
+
+def test_create_job_from_uploaded_image_via_ocr(client, monkeypatch):
+    from app.document import ocr
+
+    monkeypatch.setattr(ocr, "transcribe", lambda content, mime: "Tuyển Backend Python 3 năm kinh nghiệm")
+    resp = client.post("/api/jobs/upload", files={"file": ("jd_poster.jpg", b"\xff\xd8\xff\xe0", "image/jpeg")})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["title"] == "Parsed Title"
+    assert resp.json()["raw_text"] == "Tuyển Backend Python 3 năm kinh nghiệm"
 
 
 def test_upload_job_rejects_unsupported_extension(client):
@@ -140,7 +155,7 @@ def test_upload_candidates_keeps_good_files_and_reports_failed_ones(client):
 
 
 def test_upload_candidate_from_image_goes_through_ocr(client, monkeypatch):
-    from app import ocr
+    from app.document import ocr
 
     monkeypatch.setattr(ocr, "transcribe", lambda content, mime_type: "Nguyen Tu Anh")
     job = _create_job(client)
@@ -155,7 +170,7 @@ def test_upload_candidate_from_image_goes_through_ocr(client, monkeypatch):
 
 
 def test_failed_ocr_is_reported_per_file(client, monkeypatch):
-    from app import ocr
+    from app.document import ocr
 
     def boom(content, mime_type):
         raise RuntimeError("quota exceeded")
@@ -203,11 +218,11 @@ def test_delete_unknown_candidate_is_404(client):
 # ---------------------------------------------------------- concurrency ----
 
 def test_upload_handlers_are_sync_so_they_run_in_the_threadpool():
-    """`async def` handlers calling blocking Gemini/SQLite code would freeze the
+    """`async def` handlers calling blocking OpenAI/PostgreSQL code would freeze the
     whole server during an upload; plain `def` handlers run in FastAPI's threadpool."""
     import inspect
 
-    from app import main
+    from app.api import candidate_routes, job_routes
 
-    assert not inspect.iscoroutinefunction(main.upload_candidates)
-    assert not inspect.iscoroutinefunction(main.create_job_from_file)
+    assert not inspect.iscoroutinefunction(candidate_routes.upload_candidates)
+    assert not inspect.iscoroutinefunction(job_routes.create_job_from_file)
