@@ -1,0 +1,106 @@
+@startuml
+!theme plain
+title Quy trình tuyển dụng và sàng lọc hồ sơ CV-JD
+
+|Nhà tuyển dụng|
+start
+repeat
+  |Nhà tuyển dụng|
+  :Nhập mô tả công việc hoặc tải tệp JD;
+  |Hệ thống CV-JD Matcher|
+  :Kiểm tra định dạng và đọc nội dung JD;
+  backward:Báo lỗi tệp không hợp lệ, yêu cầu nhập lại;
+repeat while (Nội dung JD hợp lệ?) is (Chưa hợp lệ) not (Hợp lệ)
+
+|Dịch vụ AI và Email|
+:Phân tích JD, trích xuất kỹ năng bắt buộc, kỹ năng ưu tiên và số năm kinh nghiệm;
+
+|Hệ thống CV-JD Matcher|
+:Lưu vị trí tuyển dụng và mở tiếp nhận hồ sơ;
+
+|Ứng viên|
+:Chọn vị trí tuyển dụng\nvà tải lên tệp hồ sơ CV;
+note right
+  Nhà tuyển dụng cũng có thể
+  tải lên hàng loạt tệp CV
+  để sàng lọc tập trung.
+end note
+
+|Hệ thống CV-JD Matcher|
+:Kiểm tra định dạng tệp CV và đọc văn bản hồ sơ;
+
+if (Tệp CV hợp lệ và đọc được nội dung?) then (Không)
+  |Hệ thống CV-JD Matcher|
+  :Ghi nhận lỗi tệp hồ sơ và hiển thị thông báo lỗi;
+  stop
+else (Có)
+endif
+
+|Dịch vụ AI và Email|
+:Nhận dạng chữ từ ảnh CV (nếu là ảnh) và trích xuất\nthông tin ứng viên, kỹ năng, kinh nghiệm;
+
+|Hệ thống CV-JD Matcher|
+:Đối chiếu độ khớp kỹ năng bắt buộc\nvà độ tương đồng ngữ nghĩa với JD;
+
+|Dịch vụ AI và Email|
+:Đánh giá chuyên sâu mức độ phù hợp kinh nghiệm,\nđiểm mạnh, lưu ý và khuyến nghị;
+
+|Hệ thống CV-JD Matcher|
+:Tổng hợp điểm phù hợp cuối cùng,\ngắn trạng thái Mới nộp và xếp hạng;
+note right
+  Kết hợp 40% tương đồng ngữ nghĩa
+  và 60% đánh giá chuyên sâu AI.
+end note
+
+|Nhà tuyển dụng|
+:Xem bảng xếp hạng, đối chiếu kỹ năng thiếu hụt\nvà ghi chú đánh giá nội bộ;
+
+if (Áp dụng sàng lọc nhanh theo ngưỡng điểm?) then (Có)
+  |Nhà tuyển dụng|
+  :Thiết lập ngưỡng điểm Shortlist,\nngưỡng Từ chối và xác nhận sàng lọc;
+  |Hệ thống CV-JD Matcher|
+  :Tự động phân loại các hồ sơ Mới nộp\ntheo ngưỡng điểm và ghi nhật ký hoạt động;
+else (Không - xét duyệt thủ công)
+  |Nhà tuyển dụng|
+  :Đánh giá và phân loại thủ công từng hồ sơ ứng viên;
+endif
+
+|Hệ thống CV-JD Matcher|
+if (Hồ sơ đạt vòng sàng lọc Shortlist?) then (Không - loại hồ sơ)
+  |Hệ thống CV-JD Matcher|
+  :Cập nhật trạng thái Từ chối\nvà ghi nhật ký hoạt động;
+else (Có - vào Shortlist)
+  |Hệ thống CV-JD Matcher|
+  :Cập nhật trạng thái Shortlist\nvà ghi nhật ký hoạt động;
+  |Nhà tuyển dụng|
+  :Lên lịch và chuyển trạng thái Mời phỏng vấn;
+  |Ứng viên|
+  :Tham gia phỏng vấn theo lịch hẹn;
+  |Nhà tuyển dụng|
+  :Đánh giá và chốt kết quả sau buổi phỏng vấn;
+  |Hệ thống CV-JD Matcher|
+  if (Kết quả sau phỏng vấn?) then (Đạt)
+    |Hệ thống CV-JD Matcher|
+    :Cập nhật trạng thái Trúng tuyển\nvà ghi nhật ký hoạt động;
+  else (Không đạt)
+    |Hệ thống CV-JD Matcher|
+    :Cập nhật trạng thái Từ chối\nvà ghi nhật ký hoạt động;
+  endif
+endif
+
+|Hệ thống CV-JD Matcher|
+if (Nhà tuyển dụng chọn gửi email thông báo kết quả?) then (Có)
+  |Hệ thống CV-JD Matcher|
+  :Tạo yêu cầu gửi thông báo kết quả ứng tuyển;
+  |Dịch vụ AI và Email|
+  :Gửi email thông báo trạng thái hồ sơ tới ứng viên;
+  |Ứng viên|
+  :Nhận email thông báo và xem kết quả ứng tuyển;
+  stop
+else (Không)
+  |Ứng viên|
+  :Tra cứu trạng thái hồ sơ trực tiếp trên hệ thống;
+  stop
+endif
+
+@enduml

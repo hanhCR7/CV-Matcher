@@ -3,7 +3,7 @@ import io
 import docx
 import pytest
 
-from app import ocr, parser
+from app.document import ocr, parser
 
 
 def _make_pdf(text: str | None) -> bytes:

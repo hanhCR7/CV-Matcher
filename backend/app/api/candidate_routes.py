@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+
+from ..auth import user_store
+from ..candidate import exporter, interview
+from ..core import audit, mailer
+from ..core.models import (
+    CANDIDATE_STATUSES,
+    AutoTriageRequest,
+    AutoTriageResponse,
+    CandidateOut,
+    UpdateCandidateRequest,
+    UploadError,
+    UploadResponse,
+)
+from ..core.permissions import (
+    can_modify_job,
+    ensure_can_modify_candidate,
+    ensure_can_modify_job,
+    get_current_user,
+)
+from ..document import extractor, parser
+from ..job import storage
+from ..matching import matcher
+
+logger = logging.getLogger("cv-jd-matcher")
+
+router = APIRouter(tags=["candidates"])
+
+
+@router.post("/api/jobs/{job_id}/candidates", response_model=UploadResponse)
+def upload_candidates(
+    job_id: str,
+    files: list[UploadFile] = File(...),
+    user: user_store.User = Depends(get_current_user),
+):
+    job = storage.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Không tìm thấy job.")
+    # Mọi tài khoản đã đăng nhập đều được nộp CV; chủ job / admin xem và xóa được tất cả,
+    # người khác chỉ xem và xóa được CV do chính mình tải lên.
+
+    candidates = []
+    errors: list[UploadError] = []
+
+    for file in files:
+        name = file.filename or "(không tên)"
+        try:
+            content = file.file.read()
+            raw_text = parser.extract_text(name, content)
+            parsed_cv = extractor.extract_cv(raw_text)
+            match_result = matcher.match_cv_to_job(parsed_cv, job.parsed)
+            if job.embedding_weight != matcher.DEFAULT_EMBEDDING_WEIGHT:
+                match_result = matcher.recompute_match_score(match_result, job.embedding_weight)
+            candidates.append(storage.add_candidate(job_id, name, parsed_cv, match_result, owner_id=user.id))
+        except Exception as exc:  # noqa: BLE001 - report per-file, keep processing rest
+            logger.exception("Failed to process %s", name)
+            errors.append(UploadError(filename=name, detail=str(exc)))
+
+    if errors and not candidates:
+        details = "\n".join(f"{e.filename}: {e.detail}" for e in errors)
+        raise HTTPException(422, "Không xử lý được file nào.\n" + details)
+
+    return UploadResponse(candidates=candidates, errors=errors)
+
+
+@router.get("/api/jobs/{job_id}/candidates", response_model=list[CandidateOut])
+def get_candidates(job_id: str, user: user_store.User = Depends(get_current_user)):
+    job = storage.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Không tìm thấy job.")
+    if can_modify_job(user, job):
+        return storage.list_candidates(job_id)
+    # Ứng viên chỉ xem được CV của chính mình và KHÔNG nhìn thấy ghi chú / bộ câu hỏi phỏng vấn nội bộ của HR.
+    own = storage.list_candidates(job_id, owner_id=user.id)
+    return [c.model_copy(update={"recruiter_note": "", "interview_guide": None}) for c in own]
+
+
+@router.get("/api/jobs/{job_id}/candidates/export")
+def export_candidates_csv(
+    job_id: str,
+    status: str | None = None,
+    user: user_store.User = Depends(get_current_user),
+):
+    job = storage.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Không tìm thấy job.")
+    ensure_can_modify_job(user, job)
+    if status is not None and status not in CANDIDATE_STATUSES:
+        raise HTTPException(400, f"Trạng thái lọc không hợp lệ. Chọn một trong: {', '.join(CANDIDATE_STATUSES)}.")
+
+    all_candidates = storage.list_candidates(job_id)
+    filename, csv_content = exporter.build_candidates_csv(job, all_candidates, status_filter=status)
+    return Response(
+        content=csv_content.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/api/jobs/{job_id}/candidates/auto-triage", response_model=AutoTriageResponse)
+def auto_triage_job_candidates(
+    job_id: str,
+    payload: AutoTriageRequest,
+    user: user_store.User = Depends(get_current_user),
+):
+    job = storage.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Không tìm thấy job.")
+    ensure_can_modify_job(user, job)
+
+    sf = payload.shortlist_from
+    rb = payload.reject_below
+    if sf is None and rb is None:
+        raise HTTPException(400, "Cần chọn ít nhất một quy tắc sàng lọc.")
+    if sf is not None and not (0 <= sf <= 100):
+        raise HTTPException(400, "Ngưỡng Shortlist phải nằm trong khoảng 0–100.")
+    if rb is not None and not (0 <= rb <= 100):
+        raise HTTPException(400, "Ngưỡng Từ chối phải nằm trong khoảng 0–100.")
+    if sf is not None and rb is not None and rb > sf:
+        raise HTTPException(400, "Ngưỡng Từ chối không được lớn hơn ngưỡng Shortlist.")
+
+    shortlisted_count, rejected_count, candidates = storage.auto_triage_candidates(
+        job_id,
+        shortlist_from=sf,
+        reject_below=rb,
+    )
+
+    if shortlisted_count > 0 or rejected_count > 0:
+        parts = []
+        if shortlisted_count > 0 and sf is not None:
+            parts.append(f"+{shortlisted_count} Shortlist (>={sf:g}đ)")
+        if rejected_count > 0 and rb is not None:
+            parts.append(f"+{rejected_count} Từ chối (<{rb:g}đ)")
+        audit.record(
+            "candidate.auto_triage",
+            actor=user,
+            target_id=job.id,
+            target_label=job.title,
+            detail="Sàng lọc nhanh: " + ", ".join(parts),
+        )
+
+    return AutoTriageResponse(
+        shortlisted_count=shortlisted_count,
+        rejected_count=rejected_count,
+        candidates=candidates,
+    )
+
+
+@router.patch("/api/candidates/{candidate_id}", response_model=CandidateOut)
+def update_candidate_pipeline(
+    candidate_id: str,
+    payload: UpdateCandidateRequest,
+    user: user_store.User = Depends(get_current_user),
+):
+    cand = storage.get_candidate(candidate_id)
+    job = storage.get_job(cand.job_id) if cand else None
+    if cand is None or job is None:
+        raise HTTPException(404, "Không tìm thấy ứng viên.")
+    # Chỉ chủ vị trí hoặc quản trị viên mới được đổi trạng thái / ghi chú HR.
+    ensure_can_modify_job(user, job)
+
+    if payload.status is not None and payload.status not in CANDIDATE_STATUSES:
+        raise HTTPException(400, f"Trạng thái không hợp lệ. Chọn một trong: {', '.join(CANDIDATE_STATUSES)}.")
+
+    recipient_email = ""
+    if payload.notify_email:
+        if not mailer.is_configured():
+            raise HTTPException(503, "Hệ thống chưa cấu hình máy chủ gửi email (SMTP).")
+        raw_email = (cand.parsed.email or "").strip()
+        if not raw_email and cand.owner_id:
+            owner = user_store.get_by_id(cand.owner_id)
+            if owner:
+                raw_email = owner.email
+        if not raw_email or "@" not in raw_email:
+            raise HTTPException(400, "Hồ sơ này không có địa chỉ email hợp lệ để gửi thông báo.")
+        recipient_email = raw_email
+
+    note = payload.recruiter_note.strip() if payload.recruiter_note is not None else None
+    updated = storage.update_candidate(candidate_id, status=payload.status, recruiter_note=note)
+    if updated is None:
+        raise HTTPException(404, "Không tìm thấy ứng viên.")
+
+    if payload.notify_email and recipient_email:
+        try:
+            mailer.send_candidate_status_email(
+                to_email=recipient_email,
+                candidate_name=updated.parsed.full_name or updated.filename,
+                job_title=job.title,
+                status=updated.status,
+                custom_message=payload.email_message or "",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Không gửi được email thông báo tới ứng viên %s", recipient_email)
+            raise HTTPException(503, "Đã lưu trạng thái nhưng chưa gửi được email thông báo.") from exc
+
+    if payload.status is not None and payload.status != cand.status:
+        detail = f"{job.title}: {cand.status} -> {updated.status}"
+        if payload.notify_email:
+            detail += f" (đã gửi email tới {recipient_email})"
+        audit.record(
+            "candidate.status_change",
+            actor=user,
+            target_id=updated.id,
+            target_label=updated.parsed.full_name or updated.filename,
+            detail=detail,
+        )
+
+    return updated
+
+
+@router.post("/api/candidates/{candidate_id}/interview-guide", response_model=CandidateOut)
+def create_candidate_interview_guide(
+    candidate_id: str,
+    user: user_store.User = Depends(get_current_user),
+):
+    cand = storage.get_candidate(candidate_id)
+    job = storage.get_job(cand.job_id) if cand else None
+    if cand is None or job is None:
+        raise HTTPException(404, "Không tìm thấy ứng viên.")
+    ensure_can_modify_job(user, job)
+
+    try:
+        guide = interview.generate_interview_guide(cand.parsed, job.parsed, cand.match)
+    except Exception as exc:
+        logger.exception("Interview guide generation failed for candidate %s", candidate_id)
+        raise HTTPException(502, f"Lỗi khi sinh bộ câu hỏi phỏng vấn: {exc}") from exc
+
+    updated = storage.save_candidate_interview_guide(candidate_id, guide)
+    if updated is None:
+        raise HTTPException(404, "Không tìm thấy ứng viên.")
+
+    verb = "Tạo lại" if cand.interview_guide is not None else "Tạo mới"
+    audit.record(
+        "candidate.interview_guide",
+        actor=user,
+        target_id=updated.id,
+        target_label=updated.parsed.full_name or updated.filename,
+        detail=f"{job.title}: {verb} {len(guide.questions)} câu hỏi phỏng vấn",
+    )
+    return updated
+
+
+@router.delete("/api/candidates/{candidate_id}")
+def remove_candidate(candidate_id: str, user: user_store.User = Depends(get_current_user)):
+    cand = storage.get_candidate(candidate_id)
+    job = storage.get_job(cand.job_id) if cand else None
+    if cand is None or job is None:
+        raise HTTPException(404, "Không tìm thấy ứng viên.")
+    ensure_can_modify_candidate(user, job, cand)
+    storage.delete_candidate(candidate_id)
+    return {"ok": True}

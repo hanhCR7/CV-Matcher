@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from app import embeddings
+from app.matching import embeddings
 
 # Tiny fake "embedding space": synonyms share a vector, unrelated skills are orthogonal.
 VECTORS = {

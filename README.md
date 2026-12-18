@@ -2,19 +2,19 @@
 
 Hệ thống hỗ trợ nhà tuyển dụng tự động phân tích CV, trích xuất dữ liệu có cấu trúc và đánh giá mức độ tương thích giữa Hồ sơ ứng viên (CV) và Bản mô tả công việc (Job Description - JD). 
 
-Dự án sử dụng cơ chế **Chấm điểm Hybrid (Lai)** kết hợp giữa **Local Semantic Embeddings** (so khớp ngữ nghĩa nhanh, không tốn phí) và **Google Gemini AI** (đánh giá sâu về năng lực, kinh nghiệm thực tế và red flags). Hệ thống hỗ trợ hoàn hảo cả **tiếng Việt** và **tiếng Anh**.
+Dự án sử dụng cơ chế **Chấm điểm Hybrid (Lai)** kết hợp giữa **Local Semantic Embeddings** (so khớp ngữ nghĩa nhanh, không tốn phí) và **OpenAI LLM** (đánh giá sâu về năng lực, kinh nghiệm thực tế và red flags). Hệ thống hỗ trợ hoàn hảo cả **tiếng Việt** và **tiếng Anh**.
 
 ---
 
 ## ✨ Các Tính Năng Nổi Bật
 
-- 📂 **Hỗ trợ đa định dạng**: Trích xuất nội dung văn bản từ các file CV/JD dạng `.pdf`, `.docx`, `.txt`, `.md` (bao gồm cả việc đọc bảng biểu trong file Word). CV dạng ảnh quét hoặc file ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`) được đọc tự động bằng OCR qua Gemini.
-- 🧠 **Trích xuất dữ liệu có cấu trúc (Structured Extraction)**: Sử dụng Gemini AI định dạng cấu trúc JSON chuẩn cho thông tin CV (Họ tên, Liên hệ, Kỹ năng, Học vấn, Kinh nghiệm làm việc chi tiết) và JD (Yêu cầu kỹ năng, Học vấn, Kinh nghiệm, Trách nhiệm).
-- 🎯 **Chấm điểm kết hợp Hybrid Matcher**:
-  - **Embedding Score (40% trọng số)**: Sử dụng mô hình Vector Embedding đa ngôn ngữ chạy cục bộ (local) để tính độ tương đồng ngữ nghĩa của kỹ năng và profile tổng thể (ví dụ: nhận biết được `"ReactJS"` tương tự `"React"` hoặc `"Vue.js"` tương tự `"Vue"`).
-  - **LLM Score (60% trọng số)**: Sử dụng Gemini AI để phân tích sâu kinh nghiệm, mức độ liên quan của dự án, độ phù hợp về cấp bậc (Seniority) và phát hiện các điểm nghi vấn (career gap, nhảy việc quá nhanh).
-  - **Công thức tính điểm**: $\text{Final Score} = (0.4 \times \text{Embedding Score}) + (0.6 \times \text{LLM Score})$.
-- 🌗 **Giao diện Web Premium**: Giao diện Single Page Application (SPA) tuyệt đẹp với chế độ Light/Dark Mode, hỗ trợ tìm kiếm, lọc và sắp xếp ứng viên theo mức độ phù hợp.
+- 📂 **Hỗ trợ đa định dạng**: Trích xuất nội dung văn bản từ các file CV/JD dạng `.pdf`, `.docx`, `.txt`, `.md` (bao gồm cả việc đọc bảng biểu trong file Word). File ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`) được đọc tự động bằng OCR qua OpenAI Vision.
+- 🧠 **Trích xuất dữ liệu có cấu trúc (Structured Extraction)**: Sử dụng OpenAI định dạng cấu trúc JSON chuẩn cho thông tin CV (Họ tên, Liên hệ, Kỹ năng, Học vấn, Kinh nghiệm làm việc chi tiết) và JD (Yêu cầu kỹ năng, Học vấn, Kinh nghiệm, Trách nhiệm).
+- 🎯 **Chấm điểm kết hợp Hybrid Matcher (Tùy chỉnh trọng số theo vị trí)**:
+  - **Embedding Score (mặc định 40% trọng số)**: Sử dụng mô hình Vector Embedding đa ngôn ngữ chạy cục bộ (local) để tính độ tương đồng ngữ nghĩa của kỹ năng và profile tổng thể (ví dụ: nhận biết được `"ReactJS"` tương tự `"React"` hoặc `"Vue.js"` tương tự `"Vue"`).
+  - **LLM Score (mặc định 60% trọng số)**: Sử dụng OpenAI để phân tích sâu kinh nghiệm, mức độ liên quan của dự án, độ phù hợp về cấp bậc (Seniority) và phát hiện các điểm nghi vấn (career gap, nhảy việc quá nhanh).
+  - **Công thức tính điểm linh hoạt**: $\text{Final Score} = w \times \text{Embedding Score} + (1 - w) \times \text{LLM Score}$ (mặc định $w = 0.4$; Nhà tuyển dụng có thể kéo thanh gạt tùy chỉnh riêng cho từng vị trí và xếp hạng lại tức thì không tốn thêm token).
+- 🌗 **Giao diện Web Next.js**: Hỗ trợ chế độ Sáng/Tối, phân quyền 3 vai trò — Quản trị viên (`admin`), Nhà tuyển dụng (`recruiter`) và Ứng viên (`viewer`), đăng nhập 2 bước (2FA OTP) hoặc Google, tìm kiếm, lọc và xếp hạng ứng viên theo mức độ phù hợp.
 - ⚡ **API RESTful mạnh mẽ**: Được xây dựng trên FastAPI, tự động sinh tài liệu tích hợp Swagger UI.
 - 🛡️ **Hoạt động Ngoại tuyến Linh hoạt (Offline Fallback)**: Tự động phát hiện và chuyển sang chế độ đối chiếu từ khóa chính xác khi máy chủ không có kết nối internet hoặc không đủ RAM để tải mô hình Embedding local.
 
@@ -25,14 +25,16 @@ Dự án sử dụng cơ chế **Chấm điểm Hybrid (Lai)** kết hợp giữ
 ### Backend
 - **Python 3.12 / 3.13**
 - **FastAPI**: Khung ứng dụng web API hiệu năng cao, hỗ trợ Asynchronous (async/await).
-- **Google GenAI SDK**: Kết nối trực tiếp với các mô hình Gemini thế hệ mới (mặc định sử dụng `gemini-2.5-flash`, có thể đổi qua biến `GEMINI_MODEL`).
+- **OpenAI Python SDK (`openai`)**: Kết nối với các mô hình OpenAI qua `OPENAI_API_KEY` và `OPENAI_MODEL` (ví dụ `gpt-4o-mini`).
 - **Sentence-Transformers**: Tạo vector biểu diễn văn bản cục bộ bằng mô hình `paraphrase-multilingual-MiniLM-L12-v2`.
 - **pdfplumber & python-docx**: Thư viện xử lý và bóc tách nội dung tệp tin văn bản.
-- **SQLite**: Hệ quản trị cơ sở dữ liệu lưu trữ local nhanh gọn, không cần cấu hình cài đặt phức tạp.
+- **PostgreSQL 16 (`psycopg` v3 + Connection Pool + Alembic)**: Lưu trữ dữ liệu chuẩn `JSONB` / `TIMESTAMPTZ`, hỗ trợ ghi đồng thời cao (`SELECT ... FOR UPDATE`), Batch SQL khử N+1 query và quản lý phiên bản schema qua Alembic.
+- **Docker & Docker Compose**: Đóng gói trọn bộ cụm `db` (Postgres), `backend` (FastAPI) và `frontend` (Next.js), hỗ trợ cả chạy lẻ container DB khi phát triển cục bộ lẫn chạy Full Stack container.
 
 ### Frontend
-- **Vanilla HTML5 & CSS3**: Giao diện tùy biến chuyên sâu sử dụng CSS Variables, hiệu ứng Glassmorphism và tối ưu hóa hiển thị Responsive.
-- **Vanilla JavaScript**: Fetch API bất đồng bộ để tương tác trực tiếp với Backend, quản lý trạng thái hiển thị thời gian thực (no-build step).
+- **Next.js (App Router) & React 19 + TypeScript**
+- **Tailwind CSS v4**: Giao diện Responsive hỗ trợ Light/Dark mode thông qua biến CSS và thuộc tính `data-theme`.
+- **Proxy `/api/*`**: Next.js tự chuyển tiếp mọi yêu cầu `/api/*` sang Backend FastAPI (biến `BACKEND_URL`, mặc định `http://127.0.0.1:8000`) nên trình duyệt giao tiếp cùng origin, không gặp lỗi CORS.
 
 ---
 
@@ -40,30 +42,94 @@ Dự án sử dụng cơ chế **Chấm điểm Hybrid (Lai)** kết hợp giữ
 
 ```text
 cv-jd-matcher/
+├── Makefile                 # Bảng lệnh điều khiển nhanh (make dev, make test, make migrate, make docker-up...)
+├── docker-compose.yml       # Khởi chạy cụm PostgreSQL 16 + FastAPI Backend + Next.js Frontend
+├── docker/postgres/         # Script SQL tự tạo thêm DB kiểm thử `cv_matcher_test` khi khởi tạo container
+├── docs/                    # Tài liệu phân tích nghiệp vụ & SRS (Use Case, Swimlane, Flows)
+├── backups/legacy-sqlite/   # Bản sao lưu SQLite cũ, dùng cho `make import-sqlite`
 ├── backend/
 │   ├── app/
-│   │   ├── main.py          # FastAPI server, định nghĩa API và tích hợp giao diện tĩnh
-│   │   ├── models.py        # Định nghĩa các Schema dữ liệu Pydantic (Job, Candidate, MatchResult)
-│   │   ├── parser.py        # Thư viện trích xuất text từ tệp tin PDF/DOCX/TXT/ảnh
-│   │   ├── ocr.py           # OCR bằng Gemini cho PDF ảnh quét và file ảnh
-│   │   ├── extractor.py     # Gọi API Gemini để phân tích văn bản sang JSON có cấu trúc
-│   │   ├── embeddings.py    # Xử lý vector embedding cục bộ để so khớp ngữ nghĩa kỹ năng
-│   │   ├── matcher.py       # Thuật toán lai (Hybrid) tính điểm tương thích
-│   │   └── storage.py       # Quản lý lưu trữ SQLite cục bộ (jobs, candidates)
-│   ├── tests/               # Bộ test pytest (giả lập Gemini và model embedding, không cần mạng)
+│   │   ├── api/             # Routes (Auth, Jobs, Candidates, Admin & Audit)
+│   │   │   ├── auth_routes.py      # API đăng nhập, đăng ký, OTP 2FA, quên mật khẩu, Google OAuth
+│   │   │   ├── admin_routes.py     # API quản lý người dùng & nhật ký hệ thống dành cho admin
+│   │   │   ├── job_routes.py       # API tạo/xem/xóa vị trí tuyển dụng và cập nhật trọng số chấm điểm
+│   │   │   └── candidate_routes.py # API tải CV, lọc/xếp hạng, auto-triage, phỏng vấn AI và xuất CSV
+│   │   ├── auth/            # JWT token handler, băm mật khẩu, OTP 2FA & quản lý User
+│   │   │   ├── security.py         # Băm mật khẩu scrypt, JWT, cookie/CSRF, giới hạn đăng nhập
+│   │   │   ├── otp_store.py        # Mã OTP 2FA trên PostgreSQL (UPSERT + khóa dòng FOR UPDATE)
+│   │   │   └── user_store.py       # Quản lý tài khoản người dùng (khóa FOR UPDATE bảo vệ LastAdmin)
+│   │   ├── candidate/       # Xử lý nghiệp vụ ứng viên (Đề phỏng vấn AI & Xuất báo cáo)
+│   │   │   ├── interview.py        # Sinh bộ câu hỏi phỏng vấn cá nhân hóa bằng AI
+│   │   │   └── exporter.py         # Xuất bảng xếp hạng ứng viên ra CSV chuẩn UTF-8 BOM cho Excel
+│   │   ├── core/            # Cấu hình DB Pool, RBAC Permissions, Audit Logging, Mailer, Schemas
+│   │   │   ├── db.py               # Quản lý PostgreSQL Connection Pool đồng bộ (psycopg v3)
+│   │   │   ├── permissions.py      # Xác thực JWT và kiểm tra phân quyền theo vai trò / chủ sở hữu
+│   │   │   ├── audit.py            # Nhật ký hoạt động quản trị trên PostgreSQL
+│   │   │   ├── mailer.py           # Gửi email qua Resend HTTPS API / SMTP
+│   │   │   └── models.py           # Định nghĩa các Schema dữ liệu Pydantic toàn hệ thống
+│   │   ├── document/        # Đọc tệp CV/JD, OCR ảnh & Trích xuất cấu trúc JSON
+│   │   │   ├── parser.py           # Trích xuất text từ tệp PDF/DOCX/TXT/MD
+│   │   │   ├── ocr.py              # OCR bằng OpenAI Vision cho file ảnh
+│   │   │   └── extractor.py        # Gọi OpenAI API bóc tách văn bản sang JSON có cấu trúc
+│   │   ├── job/             # Quản lý Vị trí tuyển dụng (JD) & Lưu trữ Pipeline ứng viên
+│   │   │   └── storage.py          # Truy vấn PostgreSQL JSONB & Batch Update không N+1
+│   │   ├── matching/        # Vector Embeddings & Thuật toán đối chiếu chấm điểm Hybrid
+│   │   │   ├── embeddings.py       # Xử lý vector embedding cục bộ để so khớp ngữ nghĩa kỹ năng
+│   │   │   └── matcher.py          # Thuật toán lai (Hybrid) tính điểm tương thích
+│   │   └── main.py          # Entry point FastAPI (lifespan Connection Pool, CORS & gắn routers)
+│   ├── docker/              # Đóng gói container Backend cho các môi trường
+│   │   ├── Dockerfile              # Đóng gói FastAPI (PyTorch CPU + tự chạy Alembic upgrade)
+│   │   └── entrypoint.sh           # Script chạy migration trước khi bật Uvicorn
+│   ├── migrations/          # Lịch sử phiên bản schema PostgreSQL (Alembic)
+│   ├── scripts/
+│   │   └── migrate_sqlite_to_postgres.py # Công cụ chuyển dữ liệu từ file SQLite cũ sang Postgres
+│   ├── tests/               # Bộ test pytest (giả lập LLM và model embedding, không cần mạng)
+│   ├── alembic.ini          # Cấu hình Alembic quản lý phiên bản schema PostgreSQL
 │   ├── requirements.txt     # Danh sách thư viện Python cần cài đặt
 │   ├── requirements-dev.txt # Thư viện chạy test (kèm requirements.txt + pytest)
 │   ├── .env.example         # File mẫu cấu hình biến môi trường
 │   └── .env                 # File cấu hình thật và API Key (tạo từ .env.example, không commit)
-└── frontend/
-    └── index.html           # File giao diện Single Page Application chính
+└── frontend/                # Ứng dụng web Next.js (App Router + Tailwind CSS)
+    ├── Dockerfile           # Đóng gói Next.js standalone chạy dưới quyền non-root
+    ├── next.config.ts       # Cấu hình output standalone & rewrite /api/* -> BACKEND_URL
+    └── src/
+        ├── app/             # Các trang: /login, /jobs, /jobs/new, /jobs/[id], /account, /admin/*
+        ├── components/      # UI dùng chung + auth/ (luồng đăng nhập) + jobs/ (thẻ CV, phễu, bảng lọc)
+        └── lib/             # API client, kiểu dữ liệu, AuthProvider và phân quyền giao diện
 ```
 
 ---
 
 ## 🚀 Hướng Dẫn Cài Đặt & Chạy Ứng Dụng
 
-### 1. Chuẩn bị Môi trường Backend
+Dự án hỗ trợ **2 chế độ vận hành** và đi kèm [`Makefile`](./Makefile) giúp thao tác nhanh chỉ với 1 lệnh (`make help` để xem toàn bộ danh sách):
+- **Cách A — Full Docker Compose** (`make docker-up`): chạy trọn bộ Postgres + Backend + Frontend trong container.
+- **Cách B — Hybrid Dev** (`make install && make dev`): chỉ bật PostgreSQL bằng Docker ở cổng `5433`, còn FastAPI & Next.js chạy trực tiếp trên máy để hot-reload nhanh.
+
+### Cách A: Chạy trọn bộ bằng Docker Compose
+1. Tạo file `backend/.env` từ `backend/.env.example` và điền `OPENAI_API_KEY`:
+   ```bash
+   cp backend/.env.example backend/.env
+   ```
+2. Khởi chạy cả 3 container (`db`, `backend`, `frontend`):
+   ```bash
+   docker compose up -d --build
+   ```
+   *(Container `backend` tự động chạy `alembic upgrade head` để khởi tạo bảng và lưu cache mô hình embedding vào volume `hf_cache`).*
+3. Truy cập giao diện tại **http://localhost:3000** (Backend: `http://localhost:8000`, Swagger: `http://localhost:8000/docs`). Dùng `make docker-logs` để xem log, `make docker-down` để dừng.
+
+---
+
+### Cách B: Chế độ Phát triển (Postgres trong Docker + Code trên máy thật)
+
+#### 1. Khởi chạy PostgreSQL bằng Docker
+Ở thư mục gốc dự án:
+```bash
+docker compose up -d db
+```
+*(Mặc định container mở cổng `localhost:5433` để không xung đột nếu máy đã cài sẵn PostgreSQL ở cổng `5432`, đồng thời tạo sẵn cả 2 DB `cv_matcher` và `cv_matcher_test`).*
+
+#### 2. Chuẩn bị Môi trường Backend
 Di chuyển vào thư mục `backend` và khởi tạo môi trường ảo Python:
 
 ```bash
@@ -77,7 +143,7 @@ source venv/bin/activate  # Trên Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 2. Cấu hình Biến Môi trường (`.env`)
+#### 3. Cấu hình Biến Môi trường (`.env`) & Chạy Migration
 Tạo tệp `.env` từ tệp mẫu `.env.example` trong thư mục `backend`:
 
 ```bash
@@ -86,39 +152,136 @@ cp .env.example .env
 
 Nhập các khóa cấu hình sau vào `.env`:
 ```ini
-# Bắt buộc: API Key của Google Gemini (Lấy miễn phí tại https://aistudio.google.com)
-GEMINI_API_KEY=YOUR_GEMINI_API_KEY_HERE
+# Bắt buộc: API Key và tên model OpenAI
+OPENAI_API_KEY=YOUR_OPENAI_API_KEY_HERE
+OPENAI_MODEL=gpt-4o-mini
 
-# Tùy chọn: Chọn mô hình hoạt động (Mặc định: gemini-2.5-flash)
-GEMINI_MODEL=gemini-2.5-flash
+# Chuỗi kết nối PostgreSQL (mặc định cổng 5433 khớp với container `db`; đổi thành 5432 nếu dùng Postgres cài trực tiếp trên máy)
+DATABASE_URL=postgresql://cvmatcher:cvmatcher@localhost:5433/cv_matcher
 
-# Tùy chọn: Tên file database lưu trữ dữ liệu (Mặc định: cv_matcher.db)
-CV_MATCHER_DB=cv_matcher.db
+# Tùy chọn: Kích thước Connection Pool PostgreSQL (mặc định 2 / 10)
+# DB_POOL_MIN_SIZE=2
+# DB_POOL_MAX_SIZE=10
 
-# Tùy chọn: Bật/tắt OCR cho PDF ảnh quét và file ảnh (Mặc định: true)
+# Tùy chọn: Bật/tắt OCR cho file ảnh (Mặc định: true)
 ENABLE_OCR=true
+
+# Tùy chọn: Thời hạn token đăng nhập (phút, mặc định 480) và email admin đầu tiên
+# ACCESS_TOKEN_MINUTES=480
+# ADMIN_EMAIL=admin@example.com
+
+# Tùy chọn: Chỉ gửi cookie qua HTTPS (bật true khi production, để false khi chạy http://localhost)
+# COOKIE_SECURE=true
+
+# Tùy chọn: Gửi email xác minh / quên mật khẩu / OTP 2FA (qua Resend HTTPS API hoặc SMTP).
+# Khi đặt RESEND_API_KEY hoặc SMTP_HOST, hệ thống tự bật xác minh email và OTP khi đăng nhập.
+# APP_BASE_URL=http://localhost:3000
+# RESEND_API_KEY=re_xxxxxxxxx
+# SMTP_HOST=smtp.gmail.com
+# SMTP_PORT=587
+# SMTP_TLS=true
+# SMTP_USER=your-email@gmail.com
+# SMTP_PASSWORD=your-app-password
+# SMTP_FROM=CV Matcher <your-email@gmail.com>
+# REQUIRE_EMAIL_VERIFICATION=auto
+# REQUIRE_LOGIN_OTP=auto
+
+# Tùy chọn: Khóa bí mật ký JWT (nên đặt chuỗi ngẫu nhiên dài khi chạy production)
+# JWT_SECRET=change_me_to_a_long_random_secret
+
+# Tùy chọn: Cho phép tự đăng ký tài khoản viewer (Mặc định: true)
+ALLOW_REGISTRATION=true
+
+# Tùy chọn: Origin được gọi trực tiếp Backend (không dùng `*`). Mặc định chỉ cho http://localhost:3000 và
+# http://127.0.0.1:3000; Next.js gọi qua proxy /api nên production có thể để trống (CORS_ORIGINS=)
+# CORS_ORIGINS=https://ten-mien-cua-ban
+
+# Tùy chọn: Client ID từ Google Cloud Console để bật nút Đăng nhập bằng Google
+# GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
 ```
 
-### 3. Khởi chạy Server Backend
-Khởi chạy ứng dụng thông qua Uvicorn:
-
+Chạy Alembic để tạo schema PostgreSQL (và di chuyển dữ liệu từ bản sao lưu SQLite cũ nếu cần):
 ```bash
-uvicorn app.main:app --reload --port 8000
+alembic upgrade head
+
+# (Tùy chọn) Chuyển toàn bộ dữ liệu từ SQLite cũ sang PostgreSQL:
+python scripts/migrate_sqlite_to_postgres.py --sqlite ../backups/legacy-sqlite/cv_matcher.db
+```
+
+#### 4. Khởi chạy Server Backend (cổng localhost:8000)
+```bash
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 > **Lưu ý trong lần chạy đầu tiên**: Hệ thống sẽ tự động tải mô hình Vector Embedding đa ngôn ngữ `paraphrase-multilingual-MiniLM-L12-v2` (~470MB) từ HuggingFace về máy chủ. Quá trình này cần kết nối Internet và mất từ 1-3 phút tùy thuộc vào tốc độ mạng. Ở các lần chạy tiếp theo, mô hình sẽ được đọc trực tiếp từ bộ nhớ đệm (cache) cục bộ.
 
-### 4. Truy cập Giao diện & API Docs
-- Giao diện người dùng Web: **[http://localhost:8000](http://localhost:8000)** (phục vụ trực tiếp từ FastAPI, không lo lỗi CORS).
-- Tài liệu API tương tác (Swagger UI): **[http://localhost:8000/docs](http://localhost:8000/docs)**.
+#### 5. Khởi chạy Frontend Next.js (cổng 3000)
+Mở một terminal mới và chạy:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Nếu Backend không chạy ở `http://127.0.0.1:8000`, đặt biến môi trường `BACKEND_URL` trước khi chạy Next.js:
+
+```bash
+BACKEND_URL=http://127.0.0.1:8000 npm run dev
+```
+
+#### 6. Truy cập Ứng dụng & Tài khoản Quản trị đầu tiên
+- Giao diện Web: **[http://localhost:3000](http://localhost:3000)**
+  - Lần đầu mở khi chưa có tài khoản nào, hệ thống tự chuyển tới màn hình **Thiết lập quản trị viên** để tạo tài khoản `admin` đầu tiên.
+  - Tài khoản tự đăng ký sau đó mặc định có vai trò **Ứng viên** (`viewer`: xem vị trí, nộp CV ứng tuyển, tự xem AI đánh giá độ khớp trên hồ sơ của mình và rút hồ sơ nếu muốn) và có thể gửi yêu cầu nâng lên **Nhà tuyển dụng** (`recruiter`) để đăng tuyển và sàng lọc hàng loạt.
+- Tài liệu API tương tác (Swagger UI): **[http://localhost:8000/docs](http://localhost:8000/docs)**
+
+---
+
+## 🌐 Triển Khai Production
+
+1. **Backend (FastAPI)**:
+   ```bash
+   cd backend
+   source venv/bin/activate
+   # Đảm bảo đã đặt JWT_SECRET (chuỗi ngẫu nhiên dài, ví dụ `python -c "import secrets; print(secrets.token_urlsafe(48))"`),
+   # OPENAI_API_KEY, OPENAI_MODEL, DATABASE_URL (trỏ tới PostgreSQL production) và COOKIE_SECURE=true trong backend/.env.
+   # Nếu thiếu JWT_SECRET, mỗi lần restart mọi người sẽ bị đăng xuất.
+   alembic upgrade head   # cập nhật schema PostgreSQL trước khi khởi động
+   uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips=127.0.0.1
+   ```
+2. **Frontend (Next.js)**:
+   ```bash
+   cd frontend
+   npm ci
+   BACKEND_URL=http://127.0.0.1:8000 npm run build
+   BACKEND_URL=http://127.0.0.1:8000 npm run start -- -p 3000
+   ```
+3. **Reverse Proxy & Google OAuth**:
+   - Đặt Nginx hoặc Caddy phía trước trỏ domain HTTPS về `127.0.0.1:3000` (Next.js tự proxy `/api/*` sang Backend; hoặc cấu hình proxy `/api/*` trực tiếp sang `127.0.0.1:8000` để giảm một bước trung gian).
+   - Nếu dùng đăng nhập Google, hãy thêm đúng origin (`http://localhost:3000` khi phát triển hoặc `https://ten-mien-cua-ban` khi production) vào mục **Authorized JavaScript origins** trong Google Cloud Console.
+   - `--forwarded-allow-ips` phải là IP của reverse proxy. Nếu thiếu, giới hạn đăng nhập/đăng ký theo IP sẽ thấy IP của proxy thay vì IP người dùng (mọi người dùng chung một giới hạn). Nếu Nginx/Caddy chạy cùng máy, dùng `127.0.0.1`; nếu tách máy, dùng IP của máy proxy.
+
+### Bảo mật phiên đăng nhập
+- **Thu hồi token khi đổi mật khẩu**: mỗi tài khoản có `token_version`; đổi mật khẩu (tự đổi hoặc admin đặt lại) sẽ tăng số này nên mọi token đã cấp trước đó hết hiệu lực ngay. Token cấp trước khi có tính năng này vẫn dùng được cho đến khi đổi mật khẩu lần đầu.
+- **CORS**: mặc định chỉ mở cho `http://localhost:3000` và `http://127.0.0.1:3000`, cấu hình qua `CORS_ORIGINS` (không chấp nhận `*`).
+- **Cookie `HttpOnly` + chống CSRF**: phiên đăng nhập nằm trong cookie `cvm_session` (`HttpOnly`, `SameSite=Lax`) nên JavaScript, kể cả mã độc khi có lỗi XSS, không đọc được token; frontend không còn lưu token ở `localStorage`. Request ghi dữ liệu (POST/PATCH/DELETE) dùng cookie phải gửi thêm header `X-CSRF-Token` trùng với cookie `cvm_csrf` (double-submit), nên trang web khác không thể lạm dụng cookie của bạn. Client API vẫn có thể dùng header `Authorization: Bearer <token>` (không cần CSRF). `POST /api/auth/logout` xóa cookie.
+- **Khi chạy production qua HTTPS**: đặt `COOKIE_SECURE=true` trong `backend/.env` để cookie chỉ đi qua HTTPS. Đừng bật khi chạy `http://localhost` vì trình duyệt sẽ không gửi cookie và bạn sẽ không đăng nhập được.
+- **Đổi tên miền / chia origin**: cookie là cookie cùng origin với giao diện, nên phải truy cập API qua proxy `/api` của Next.js (hoặc reverse proxy cùng tên miền), không gọi trực tiếp backend từ một origin khác.
+- **Xác minh email & Quên mật khẩu (SMTP)**: khi cấu hình `SMTP_HOST` (hoặc đặt `REQUIRE_EMAIL_VERIFICATION=true`), người dùng tự đăng ký phải bấm liên kết xác minh trong email trước khi đăng nhập. Link đặt lại mật khẩu gắn với `token_version` hiện tại nên **chỉ dùng được một lần duy nhất** và đồng thời thu hồi mọi phiên đăng nhập cũ. Khi tài khoản đã xác minh email, đăng nhập Google cùng email sẽ **tự động liên kết** an toàn (nếu chưa xác minh email thì vẫn chặn để tránh chiếm tài khoản).
+- **Xác thực 2 bước (2FA OTP qua Email)**: khi đã cấu hình `SMTP_HOST` (hoặc đặt `REQUIRE_LOGIN_OTP=true`), đăng nhập bằng Email + Mật khẩu sẽ yêu cầu bước thứ 2 là nhập mã OTP 6 chữ số gửi về email (hiệu lực 10 phút, dùng 1 lần). Mã OTP được băm HMAC-SHA256 trước khi lưu vào PostgreSQL và tự hủy ngay sau 5 lần nhập sai liên tiếp. (Đăng ký lần đầu qua link xác minh email và đăng nhập bằng Google vào thẳng ứng dụng).
+- **Nhật ký hoạt động (Audit Log)**: mọi thao tác quản trị và phân quyền (thiết lập admin, tạo user, xin/duyệt/từ chối quyền nhà tuyển dụng, đổi vai trò, khóa/mở khóa, đặt lại mật khẩu, xóa vị trí…) đều được lưu vào bảng `audit_logs` và xem được tại `/admin/audit`.
 
 ---
 
 ## 🧪 Chạy Test
 
-Bộ test dùng dữ liệu giả lập cho Gemini và model embedding, nên không cần API key hay kết nối mạng:
+Bộ test dùng dữ liệu giả lập cho OpenAI và model embedding (không cần API key hay Internet), và chạy trên database kiểm thử riêng `cv_matcher_test` để không ảnh hưởng dữ liệu thật:
 
 ```bash
+make test
+# Hoặc chạy thủ công:
+docker compose up -d db
 cd backend
 pip install -r requirements-dev.txt
 pytest
@@ -132,23 +295,48 @@ Nếu phát hiện một lỗi mà chưa kịp sửa, bạn có thể viết tr�
 
 | Method | Endpoint | Mô tả |
 | :--- | :--- | :--- |
-| **POST** | `/api/jobs` | Tạo mới Job từ nội dung JD văn bản dán trực tiếp (`{"raw_text": "..."}`) |
-| **POST** | `/api/jobs/upload` | Tạo mới Job bằng cách upload file JD (.pdf, .docx, .txt) |
-| **GET** | `/api/jobs` | Lấy danh sách toàn bộ các vị trí tuyển dụng (Jobs) |
-| **GET** | `/api/jobs/{job_id}` | Lấy thông tin chi tiết của một vị trí tuyển dụng |
-| **DELETE** | `/api/jobs/{job_id}` | Xóa vị trí tuyển dụng và toàn bộ hồ sơ ứng viên đi kèm |
-| **POST** | `/api/jobs/{job_id}/candidates` | Upload danh sách CV ứng viên (chấp nhận nhiều tệp tin cùng lúc). Trả về `{"candidates": [...], "errors": [{"filename", "detail"}]}`: file nào lỗi sẽ nằm trong `errors`, các file còn lại vẫn được xử lý. Trả 422 nếu không file nào xử lý được |
-| **GET** | `/api/jobs/{job_id}/candidates` | Xem danh sách ứng viên của vị trí đó (đã sắp xếp theo điểm phù hợp giảm dần) |
-| **DELETE** | `/api/candidates/{candidate_id}`| Xóa hồ sơ của một ứng viên cụ thể (404 nếu không tồn tại) |
+| **GET** | `/api/auth/config` | Lấy cấu hình đăng nhập (`setup_required`, `registration_enabled`, `google_client_id`) |
+| **POST** | `/api/auth/setup` | Tạo tài khoản `admin` đầu tiên (chỉ dùng khi hệ thống chưa có user nào) |
+| **POST** | `/api/auth/login` | Bước 1 đăng nhập bằng email & mật khẩu (trả `otp_token` nếu bật 2FA SMTP) |
+| **POST** | `/api/auth/otp/verify` | Bước 2 đăng nhập 2FA: xác thực `otp_token` + mã OTP 6 chữ số để cấp phiên |
+| **POST** | `/api/auth/otp/resend` | Gửi lại mã OTP 2FA cho phiên `otp_token` hiện tại |
+| **POST** | `/api/auth/register` | Tự đăng ký tài khoản `viewer` mới (nếu bật SMTP sẽ gửi email xác minh) |
+| **POST** | `/api/auth/verify-email` | Xác minh email từ liên kết trong hộp thư và đăng nhập |
+| **POST** | `/api/auth/resend-verification` | Gửi lại email xác minh tài khoản |
+| **POST** | `/api/auth/forgot-password` | Yêu cầu gửi liên kết đặt lại mật khẩu qua email |
+| **POST** | `/api/auth/reset-password` | Đặt lại mật khẩu mới từ liên kết một lần trong email |
+| **POST** | `/api/auth/google` | Đăng nhập / đăng ký bằng Google ID token (tự gắn nếu tài khoản cùng email đã xác minh) |
+| **POST** | `/api/auth/google/link` | Gắn tài khoản Google vào tài khoản đang đăng nhập |
+| **GET** | `/api/auth/me` | Lấy thông tin tài khoản hiện tại |
+| **POST** | `/api/auth/logout` | Xóa cookie phiên đăng nhập (không cần đăng nhập để gọi) |
+| **POST** | `/api/auth/change-password` | Đổi mật khẩu của chính tài khoản đang đăng nhập |
+| **POST** | `/api/auth/request-recruiter` | Tài khoản `viewer` gửi yêu cầu nâng quyền lên `recruiter` |
+| **GET** | `/api/users` | *(Admin)* Lấy danh sách toàn bộ người dùng |
+| **POST** | `/api/users` | *(Admin)* Tạo tài khoản người dùng mới |
+| **PATCH** | `/api/users/{user_id}` | *(Admin)* Cập nhật vai trò, trạng thái khóa/mở, đặt lại mật khẩu, xác minh email, duyệt yêu cầu recruiter |
+| **GET** | `/api/audit-logs` | *(Admin)* Xem nhật ký hoạt động quản trị và phân quyền |
+| **POST** | `/api/jobs` | *(Admin / Recruiter)* Tạo mới Job từ nội dung JD văn bản dán trực tiếp (`{"raw_text": "..."}`) |
+| **POST** | `/api/jobs/upload` | *(Admin / Recruiter)* Tạo mới Job bằng cách upload file JD (`.pdf`, `.docx`, `.txt`, `.md`) |
+| **GET** | `/api/jobs` | *(Đã đăng nhập)* Lấy danh sách toàn bộ các vị trí tuyển dụng (Jobs) |
+| **GET** | `/api/jobs/{job_id}` | *(Đã đăng nhập)* Lấy thông tin chi tiết của một vị trí tuyển dụng |
+| **PATCH** | `/api/jobs/{job_id}/weights` | *(Admin / Chủ job)* Cập nhật tỷ lệ trọng số chấm điểm (`embedding_weight` 0–100%) và tính lại điểm ứng viên |
+| **DELETE** | `/api/jobs/{job_id}` | *(Admin / Chủ job)* Xóa vị trí tuyển dụng và toàn bộ hồ sơ ứng viên đi kèm |
+| **POST** | `/api/jobs/{job_id}/candidates` | *(Đã đăng nhập)* Upload danh sách CV ứng viên; lưu `owner_id` là người tải lên |
+| **GET** | `/api/jobs/{job_id}/candidates` | *(Đã đăng nhập)* Xem danh sách ứng viên (admin/chủ job thấy tất cả; tài khoản khác chỉ thấy CV của mình) |
+| **POST** | `/api/jobs/{job_id}/candidates/auto-triage` | *(Admin / Chủ job)* Sàng lọc nhanh hàng loạt hồ sơ `Mới nộp` theo ngưỡng điểm AI (Shortlist / Từ chối) |
+| **GET** | `/api/jobs/{job_id}/candidates/export` | *(Admin / Chủ job)* Xuất bảng xếp hạng ứng viên ra file CSV (UTF-8 BOM chuẩn tiếng Việt cho Excel) |
+| **PATCH** | `/api/candidates/{candidate_id}` | *(Admin / Chủ job)* Cập nhật trạng thái quy trình, ghi chú nội bộ HR và gửi email thông báo |
+| **POST** | `/api/candidates/{candidate_id}/interview-guide` | *(Admin / Chủ job)* Sinh (hoặc tạo lại) bộ câu hỏi phỏng vấn cá nhân hóa bằng AI và lưu vào DB |
+| **DELETE** | `/api/candidates/{candidate_id}` | *(Admin / Chủ job / Người tải CV)* Xóa hồ sơ của một ứng viên cụ thể |
 | **GET** | `/api/health` | Kiểm tra trạng thái hoạt động của hệ thống và mô hình Embedding local |
 
 ---
 
 ## 📝 Lưu Ý Triển Khai Thực Tế
 
-1. **Chi phí API Gemini**: Mỗi CV gửi lên sẽ thực hiện 2 lượt gọi mô hình (1 lượt để trích xuất thông tin có cấu trúc, 1 lượt để đối chiếu & đánh giá). Chi phí sử dụng của dòng mô hình Gemini Flash rất thấp, hoàn toàn phù hợp để xử lý hàng ngàn hồ sơ mỗi tháng với mức phí tối thiểu.
-2. **CV dạng ảnh quét (Scanned PDF) và file ảnh**: `parser.py` đọc text trực tiếp từ PDF/DOCX/TXT. Nếu PDF hoàn toàn không có lớp text, hoặc file là ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`), hệ thống tự động gửi file cho Gemini để OCR (`ocr.py`, dung lượng tối đa 15MB). Mỗi file như vậy tốn thêm một lượt gọi mô hình và nội dung được gửi cho Google, giống các CV thông thường; bạn có thể tắt tính năng này bằng `ENABLE_OCR=false` (file ảnh quét sẽ bị từ chối kèm thông báo rõ ràng). Lưu ý: PDF vừa có text vừa có trang ảnh quét sẽ chỉ được đọc phần text. Nếu cần OCR chạy hoàn toàn cục bộ, bạn có thể thay `ocr.transcribe` bằng Tesseract.
-3. **Bảo mật dữ liệu**: Dữ liệu tuyển dụng và thông tin cá nhân của ứng viên hiện đang được lưu trữ cục bộ trong file SQLite (`cv_matcher.db`). Khi triển khai lên môi trường dùng chung cho doanh nghiệp, bạn nên tích hợp thêm lớp Middleware xác thực người dùng (Authentication) và chuyển đổi cơ sở dữ liệu sang PostgreSQL để tăng tính phân quyền và chịu tải.
+1. **Chi phí API OpenAI**: Mỗi CV gửi lên sẽ thực hiện 2 lượt gọi mô hình (1 lượt để trích xuất thông tin có cấu trúc, 1 lượt để đối chiếu & đánh giá). Sử dụng các model nhỏ như `gpt-4o-mini` giúp tối ưu chi phí cho lượng hồ sơ lớn.
+2. **File ảnh & OCR**: `parser.py` đọc text trực tiếp từ PDF/DOCX/TXT/MD. Với file ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`), hệ thống tự động gọi OpenAI Vision (`ocr.py`, tối đa 15MB) để trích xuất chữ; bạn có thể tắt tính năng này bằng `ENABLE_OCR=false`. Lưu ý: `ocr.py` hiện chỉ hỗ trợ trực tiếp định dạng ảnh (`image/*`), chưa hỗ trợ trực tiếp file PDF quét dạng ảnh.
+3. **Bảo mật, Phân quyền & Ghi đồng thời trên PostgreSQL**: Hệ thống tích hợp xác thực JWT + cookie `HttpOnly` chống CSRF, giới hạn tốc độ đăng nhập/đăng ký, phân quyền 3 vai trò (`admin`, `recruiter`, `viewer`) và quyền sở hữu trên từng Job/CV. Dữ liệu lưu trên PostgreSQL 16 với Connection Pool (`psycopg_pool`), khóa mức dòng `SELECT ... FOR UPDATE` chống race-condition cho mã OTP 2FA và quản trị viên cuối cùng, cùng truy vấn Batch JSONB không bị N+1 query.
 4. **Mở rộng hàng đợi (Queue)**: Đối với các hệ thống cần xử lý hàng trăm CV cùng một lúc, nên sử dụng các kiến trúc hàng đợi bất đồng bộ (như Celery với Redis) để tránh tình trạng timeout yêu cầu HTTP từ phía client.
 
 ---

@@ -1,5 +1,29 @@
+# Environment variables (keep *.env.example tracked)
 .env
+.env.*
+!.env.example
+
+# Python virtual environments & caches
 venv/
+.venv/
 __pycache__/
-*.pyc
-cv_matcher.db
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Legacy SQLite & PostgreSQL backups
+*.db
+*.db.*
+*.db-journal
+*.db-wal
+*.db-shm
+backups/
+
+# Logs & OS / Editor artifacts
+*.log
+.DS_Store
+Thumbs.db

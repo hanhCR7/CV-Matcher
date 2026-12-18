@@ -3,14 +3,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import extractor
+from app.document import extractor
 
 
 class FakeClient:
-    """Stands in for genai.Client: returns a canned text for any request."""
+    """Stands in for OpenAI(): chat.completions.create returns a canned reply."""
 
-    def __init__(self, text):
-        self.models = SimpleNamespace(generate_content=lambda **kwargs: SimpleNamespace(text=text))
+    def __init__(self, text, finish_reason="stop"):
+        choice = SimpleNamespace(message=SimpleNamespace(content=text), finish_reason=finish_reason)
+        resp = SimpleNamespace(choices=[choice])
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: resp))
+
+
+@pytest.fixture(autouse=True)
+def _model_name(monkeypatch):
+    monkeypatch.setattr(extractor, "MODEL", "test-model")
 
 
 # ---------------------------------------------------------- repair_json ----
@@ -101,6 +108,23 @@ def test_extract_cv_fills_defaults_for_missing_fields(monkeypatch):
 
 def test_get_client_requires_api_key(monkeypatch):
     monkeypatch.setattr(extractor, "_client", None)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
         extractor.get_client()
+
+
+# ------------------------------------------------------- truncation / config ----
+
+def test_call_json_recovers_when_reply_was_cut_by_token_limit(monkeypatch, caplog):
+    cut = FakeClient('{"llm_score": 62, "strengths": ["a"', finish_reason="length")
+    monkeypatch.setattr(extractor, "get_client", lambda: cut)
+    with caplog.at_level("WARNING", logger="cv-jd-matcher"):
+        data = extractor._call_json("sys", "user")
+    assert data == {"llm_score": 62, "strengths": ["a"]}  # recovered, but the last fields are lost
+    assert "bị cắt" in caplog.text  # ...and the cut is now visible in the logs
+
+
+def test_call_json_requires_model_name(monkeypatch):
+    monkeypatch.setattr(extractor, "MODEL", "")
+    with pytest.raises(RuntimeError, match="OPENAI_MODEL"):
+        extractor._call_json("sys", "user")
