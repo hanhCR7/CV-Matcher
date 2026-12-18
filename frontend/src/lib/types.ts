@@ -1,0 +1,199 @@
+// Kiểu dữ liệu khớp với backend/app/models.py
+
+export type Role = "admin" | "recruiter" | "viewer";
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  is_active: boolean;
+  created_at: string;
+  recruiter_requested_at: boolean;
+  email_verified: boolean;
+}
+
+export interface CreateUserPayload {
+  email: string;
+  name?: string;
+  role: Role;
+  password: string;
+}
+
+export interface UpdateUserPayload {
+  name?: string;
+  role?: Role;
+  is_active?: boolean;
+  password?: string;
+  recruiter_requested_at?: boolean;
+  email_verified?: boolean;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  user: User;
+}
+
+export interface LoginResponse {
+  access_token: string | null;
+  token_type: string;
+  user: User | null;
+  otp_required: boolean;
+  otp_token: string | null;
+}
+
+export interface RegisterResponse {
+  access_token: string | null;
+  token_type: string;
+  user: User;
+  verification_required: boolean;
+}
+
+export interface AuthConfig {
+  setup_required: boolean;
+  registration_enabled: boolean;
+  google_client_id: string | null;
+  email_enabled: boolean;
+  email_verification_required: boolean;
+  login_otp_required: boolean;
+}
+
+export interface AuditLog {
+  id: string;
+  actor_id: string | null;
+  actor_email: string;
+  action: string;
+  target_id: string | null;
+  target_label: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface ParsedJob {
+  title: string;
+  seniority_level: string;
+  required_skills: string[];
+  preferred_skills: string[];
+  min_years_experience: number | null;
+  education_requirement: string;
+  languages_required: string[];
+  responsibilities: string[];
+  location: string;
+  summary: string;
+}
+
+export interface Job {
+  id: string;
+  title: string;
+  raw_text: string;
+  parsed: ParsedJob;
+  created_at: string;
+  candidate_count: number;
+  owner_id: string | null;
+  embedding_weight?: number;
+}
+
+export interface UpdateJobWeightsResponse {
+  job: Job;
+  candidates: Candidate[];
+}
+
+export interface WorkExperienceItem {
+  company: string;
+  title: string;
+  start_date: string;
+  end_date: string;
+  duration_years: number | null;
+  description: string;
+}
+
+export interface EducationItem {
+  school: string;
+  degree: string;
+  major: string;
+  graduation_year: string;
+}
+
+export interface ParsedCV {
+  full_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  total_years_experience: number | null;
+  skills: string[];
+  work_experience: WorkExperienceItem[];
+  education: EducationItem[];
+  certifications: string[];
+  languages: string[];
+  summary: string;
+}
+
+export interface MatchResult {
+  embedding_score: number;
+  llm_score: number;
+  final_score: number;
+  matched_skills: string[];
+  missing_required_skills: string[];
+  experience_fit: string;
+  strengths: string[];
+  concerns: string[];
+  explanation: string;
+  recommendation: string;
+}
+
+export type CandidateStatus = "new" | "shortlisted" | "interview" | "hired" | "rejected";
+
+export interface InterviewQuestionItem {
+  category: string;
+  question: string;
+  why_ask: string;
+  expected_signals: string;
+}
+
+export interface InterviewGuide {
+  focus_summary: string;
+  questions: InterviewQuestionItem[];
+  generated_at: string | null;
+}
+
+export interface Candidate {
+  id: string;
+  job_id: string;
+  filename: string;
+  parsed: ParsedCV;
+  match: MatchResult;
+  created_at: string;
+  owner_id: string | null;
+  status: CandidateStatus;
+  recruiter_note: string;
+  interview_guide?: InterviewGuide | null;
+}
+
+export interface UpdateCandidatePayload {
+  status?: CandidateStatus;
+  recruiter_note?: string;
+  notify_email?: boolean;
+  email_message?: string;
+}
+
+export interface AutoTriagePayload {
+  shortlist_from: number | null;
+  reject_below: number | null;
+}
+
+export interface AutoTriageResponse {
+  shortlisted_count: number;
+  rejected_count: number;
+  candidates: Candidate[];
+}
+
+export interface UploadError {
+  filename: string;
+  detail: string;
+}
+
+export interface UploadResponse {
+  candidates: Candidate[];
+  errors: UploadError[];
+}
