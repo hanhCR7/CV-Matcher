@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { formatDate } from "@/lib/jobs";
 import type { Candidate } from "@/lib/types";
-import { Button } from "@/components/ui";
+import { Alert, Button } from "@/components/ui";
 import { ChipList } from "./bits";
 
 /** Phân tầng màu điểm rõ ràng: Đạt cao (xanh rêu trầm), Khá (Lam Hồ Sơ), Cân nhắc (Đồng), Thấp (Đỏ Thiếu Hụt) */
@@ -87,6 +87,19 @@ export function CandidateDetailPanel({
         <div className="mb-4 rounded-[10px] border border-line bg-subtle/45 px-3.5 py-3 text-sm leading-relaxed text-ink">
           <span className="font-semibold text-soft">Nhận xét tổng hợp: </span>
           {m.explanation}
+        </div>
+      )}
+
+      {(m.warnings?.length ?? 0) > 0 && (
+        <div className="mb-5" data-testid="match-warnings">
+          <Alert kind="warn">
+            <div className="font-semibold">Cần HR kiểm tra thủ công</div>
+            <ul className="mt-1 list-disc space-y-1 pl-5">
+              {m.warnings?.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          </Alert>
         </div>
       )}
 

@@ -65,6 +65,7 @@ class MatchResult(BaseModel):
     concerns: List[str] = Field(default_factory=list)
     explanation: str = ""
     recommendation: str = ""  # "Nên phỏng vấn" / "Cân nhắc" / "Không phù hợp"
+    warnings: List[str] = Field(default_factory=list)  # cảnh báo: prompt injection, lệch điểm Embedding/LLM
 
 
 # ---------- API request/response models ----------
@@ -146,9 +147,24 @@ class UploadError(BaseModel):
     detail: str
 
 
-class UploadResponse(BaseModel):
-    """Result of a multi-CV upload: the ones that worked and the ones that failed."""
+class UploadJobOut(BaseModel):
+    """Trạng thái xử lý của một file CV trong hàng đợi upload bất đồng bộ."""
 
+    id: str
+    job_id: str
+    filename: str
+    status: str  # "queued" | "processing" | "done" | "failed"
+    attempts: int = 0
+    error: str = ""
+    candidate_id: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class UploadResponse(BaseModel):
+    """Kết quả nộp CV. Chế độ async: `uploads` (HTTP 202) để polling; chế độ inline: có thêm candidates/errors."""
+
+    uploads: List[UploadJobOut] = Field(default_factory=list)
     candidates: List[CandidateOut] = Field(default_factory=list)
     errors: List[UploadError] = Field(default_factory=list)
 

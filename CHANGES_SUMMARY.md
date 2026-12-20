@@ -1,5 +1,42 @@
 # Tổng Hợp Thay Đổi Dự Án (`CHANGES_SUMMARY.md`)
 
+## Phiên cập nhật: 2026-12-20 (Hoàn thiện kiểm tra định dạng hàng đợi, bảo mật đề phỏng vấn AI, đánh giá song ngữ & kiểm chứng toàn diện PostgreSQL/Frontend)
+
+- **File thay đổi:** `Makefile`, `README.md`, `backend/app/document/parser.py`, `backend/app/job/queue.py`, `backend/app/candidate/interview.py`, `backend/eval/dataset.json`, `backend/eval/run_eval.py`, `backend/tests/test_upload_queue.py`, `backend/tests/test_safety.py`, `backend/tests/test_eval_dataset.py`, `frontend/src/components/jobs/JobHeader.tsx`
+- **Nội dung sửa:** Sửa lệnh `make eval` / `make eval-live` dùng đường dẫn tương đối `./venv/bin/python` để không lỗi khi đường dẫn dự án chứa khoảng trắng và tiếng Việt; từ chối ngay file sai định dạng ở `queue.enqueue` (`status="failed"`, `content=NULL`) không đẩy file nhị phân không hỗ trợ vào DB/worker; bọc dữ liệu `cv`/`job`/`match` bằng `<untrusted_document>` và thêm `UNTRUSTED_NOTICE` cho luồng sinh đề phỏng vấn (`generate_interview_guide`); cập nhật tập đánh giá `dataset.json` song ngữ Việt–Anh kèm cờ `--mock-llm` và thống kê phân bố 4 mức ngưỡng `90/75/50`; bổ sung danh sách hiển thị trạng thái tiến độ từng file CV (`Đang chờ` / `Đang phân tích…` / `Hoàn tất` / `Lỗi`) trên giao diện `CvUpload`.
+- **Lý do:** Đảm bảo khớp trọn vẹn mọi yêu cầu trong kế hoạch nâng cấp và kiểm chứng thực tế toàn bộ hệ thống trên PostgreSQL + Next.js.
+- **Lưu ý / Rủi ro:** Đã kiểm chứng thực tế xanh **205/205 bài test `pytest`** trên PostgreSQL `cv_matcher_test`, `alembic upgrade head` (`0002_upload_jobs`), `make eval` / `--mock-llm`, `eslint` (0 lỗi), `tsc --noEmit` (0 lỗi) và `next build` standalone (12/12 routes).
+
+---
+
+## Phiên cập nhật: 2026-12-20 (README/LICENSE, tập đánh giá, chống prompt injection, upload bất đồng bộ)
+
+### 1. README + LICENSE
+- **File thay đổi:** `LICENSE` (mới, MIT – hanhCR7), `README.md`
+- **Nội dung sửa:** Đồng bộ cây thư mục (`eval/`, `job/queue.py`, `matching/safety.py`, migration 0002), biến môi trường mới (`UPLOAD_*`, `SCORE_DIVERGENCE_THRESHOLD`), bảng API (202 + 2 endpoint trạng thái upload), mục bảo mật (prompt injection, lệch điểm), mục đánh giá `make eval`, ghi chú hàng đợi thay cho khuyến nghị Celery.
+- **Lý do:** README từng nhắc MIT nhưng thiếu file giấy phép và lệch kiến trúc.
+- **Lưu ý / Rủi ro:** Chỉ tài liệu.
+
+### 2. Tập đánh giá CV–JD
+- **File thay đổi:** `backend/eval/{__init__,dataset.json,run_eval.py}` (mới), `backend/tests/test_eval_dataset.py` (mới), `backend/app/matching/embeddings.py`, `Makefile`, `backend/docker/Dockerfile`
+- **Nội dung sửa:** 30 cặp CV–JD có nhãn (fit/maybe/nofit); script tính Spearman/AUC/accuracy, quét trọng số Embedding 0–100%, tìm ngưỡng fit/maybe tối ưu, quét ngưỡng cosine kỹ năng (live). `embeddings.SKILL_MATCH_THRESHOLD` + tham số `threshold` (mặc định vẫn 0.62). Lệnh `make eval` / `make eval-live`.
+- **Lý do:** Có dữ liệu để kiểm chứng ngưỡng và trọng số thay vì giá trị kinh nghiệm.
+- **Lưu ý / Rủi ro:** Dữ liệu tổng hợp, 30 mẫu → chỉ mang tính định hướng; chưa chạy `--live` (cần OpenAI key). Chế độ offline chỉ đo khớp kỹ năng chính xác.
+
+### 3. Chống prompt injection + cảnh báo lệch điểm
+- **File thay đổi:** `backend/app/matching/safety.py` (mới), `backend/app/matching/matcher.py`, `backend/app/document/extractor.py`, `backend/app/core/models.py`, `backend/tests/test_safety.py` (mới), `frontend/src/lib/types.ts`, `frontend/src/components/jobs/CandidateCard.tsx`, `frontend/src/components/jobs/CandidateDetailPanel.tsx`
+- **Nội dung sửa:** Bọc CV/JD trong `<untrusted_document>`, loại ký tự ẩn, thêm chỉ dẫn hệ thống chống làm theo lệnh trong tài liệu; `detect_injection` (heuristic EN/VI); `divergence_warning` (|Embedding−LLM| ≥ 35, cấu hình `SCORE_DIVERGENCE_THRESHOLD`, bỏ qua khi không có model embedding); `MatchResult.warnings` (JSONB, không cần migration); badge "⚠ Cần kiểm tra" và khối cảnh báo ở chi tiết ứng viên.
+- **Lý do:** Ứng viên có thể chèn lệnh để thao túng điểm; cần tín hiệu khi hai nguồn điểm mâu thuẫn.
+- **Lưu ý / Rủi ro:** Heuristic có thể bỏ sót/báo nhầm (hồ sơ vẫn được chấm, chỉ gắn cảnh báo). Prompt của extractor/matcher dài hơn một chút (tốn thêm token không đáng kể).
+
+### 4. Upload CV bất đồng bộ
+- **File thay đổi:** `backend/app/job/queue.py` (mới), `backend/migrations/versions/0002_upload_jobs.py` (mới), `backend/app/job/storage.py` (DDL `upload_jobs`), `backend/app/api/candidate_routes.py`, `backend/app/main.py`, `backend/app/core/models.py` (`UploadJobOut`, `UploadResponse.uploads`), `backend/.env.example`, `backend/tests/conftest.py`, `backend/tests/test_upload_queue.py` (mới), `frontend/src/lib/{jobs,types}.ts`, `frontend/src/components/jobs/JobHeader.tsx`
+- **Nội dung sửa:** `POST /api/jobs/{id}/candidates` lưu file vào bảng `upload_jobs` và trả 202; worker nền (`UPLOAD_WORKERS`) nhận việc bằng `FOR UPDATE SKIP LOCKED`, retry lỗi tạm thời (`UPLOAD_MAX_ATTEMPTS`), lỗi nội dung fail ngay, tự đưa việc treo về hàng đợi, dọn bản ghi cũ; thêm `GET /api/jobs/{id}/uploads`, `GET /api/uploads/{id}` (phân quyền chủ file/chủ job/admin). `UPLOAD_MODE=inline` giữ hành vi đồng bộ cũ (test dùng chế độ này). Frontend polling tiến độ rồi nạp ứng viên mới.
+- **Lý do:** Tránh timeout HTTP khi nộp nhiều CV; xử lý bền vững qua restart, không cần thêm Redis.
+- **Lưu ý / Rủi ro:** **Đổi hợp đồng API** (mặc định 200 → 202, kết quả nằm trong `uploads`). Cần chạy `alembic upgrade head` (hoặc khởi động backend vì `init_db` tạo bảng). File CV nằm tạm trong DB (xóa sau khi xong). Mỗi tiến trình uvicorn có `UPLOAD_WORKERS` luồng → coi chừng rate limit OpenAI. **Chưa chạy được các test cần PostgreSQL** và `tsc`/build frontend trong môi trường này (không có Postgres/Node); các test không cần DB (safety, eval, matcher, extractor, embeddings) đã pass.
+
+---
+
 ## Phiên cập nhật: 2026-12-18 (Thêm GitHub Actions CI)
 
 - **File thay đổi:** `.github/workflows/ci.yml` (mới)

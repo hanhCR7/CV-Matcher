@@ -15,6 +15,9 @@ Dự án sử dụng cơ chế **Chấm điểm Hybrid (Lai)** kết hợp giữ
   - **LLM Score (mặc định 60% trọng số)**: Sử dụng OpenAI để phân tích sâu kinh nghiệm, mức độ liên quan của dự án, độ phù hợp về cấp bậc (Seniority) và phát hiện các điểm nghi vấn (career gap, nhảy việc quá nhanh).
   - **Công thức tính điểm linh hoạt**: $\text{Final Score} = w \times \text{Embedding Score} + (1 - w) \times \text{LLM Score}$ (mặc định $w = 0.4$; Nhà tuyển dụng có thể kéo thanh gạt tùy chỉnh riêng cho từng vị trí và xếp hạng lại tức thì không tốn thêm token).
 - 🌗 **Giao diện Web Next.js**: Hỗ trợ chế độ Sáng/Tối, phân quyền 3 vai trò — Quản trị viên (`admin`), Nhà tuyển dụng (`recruiter`) và Ứng viên (`viewer`), đăng nhập 2 bước (2FA OTP) hoặc Google, tìm kiếm, lọc và xếp hạng ứng viên theo mức độ phù hợp.
+- ⏳ **Upload CV bất đồng bộ (hàng đợi PostgreSQL)**: `POST /api/jobs/{id}/candidates` chỉ lưu file vào bảng `upload_jobs` rồi trả **HTTP 202** ngay; worker nền xử lý song song (`FOR UPDATE SKIP LOCKED`), tự thử lại lỗi tạm thời, tự khôi phục việc bị treo sau khi restart và giao diện hiển thị tiến độ theo thời gian thực.
+- 🛡️ **Chống Prompt Injection & cảnh báo lệch điểm**: CV/JD được coi là dữ liệu không tin cậy (bọc thẻ, loại ký tự ẩn, phát hiện câu lệnh tấn công). Hệ thống gắn cảnh báo cho HR khi nghi ngờ thao túng hoặc khi điểm Embedding và LLM chênh nhau bất thường (mặc định ≥ 35 điểm).
+- 📏 **Bộ đánh giá có nhãn**: 30 cặp CV–JD (`backend/eval/`) để kiểm chứng ngưỡng điểm, trọng số Embedding/LLM và ngưỡng khớp kỹ năng (`make eval`).
 - ⚡ **API RESTful mạnh mẽ**: Được xây dựng trên FastAPI, tự động sinh tài liệu tích hợp Swagger UI.
 - 🛡️ **Hoạt động Ngoại tuyến Linh hoạt (Offline Fallback)**: Tự động phát hiện và chuyển sang chế độ đối chiếu từ khóa chính xác khi máy chủ không có kết nối internet hoặc không đủ RAM để tải mô hình Embedding local.
 
@@ -43,6 +46,7 @@ Dự án sử dụng cơ chế **Chấm điểm Hybrid (Lai)** kết hợp giữ
 ```text
 cv-jd-matcher/
 ├── Makefile                 # Bảng lệnh điều khiển nhanh (make dev, make test, make migrate, make docker-up...)
+├── LICENSE                  # Giấy phép MIT
 ├── docker-compose.yml       # Khởi chạy cụm PostgreSQL 16 + FastAPI Backend + Next.js Frontend
 ├── docker/postgres/         # Script SQL tự tạo thêm DB kiểm thử `cv_matcher_test` khi khởi tạo container
 ├── docs/                    # Tài liệu phân tích nghiệp vụ & SRS (Use Case, Swimlane, Flows)
@@ -53,7 +57,7 @@ cv-jd-matcher/
 │   │   │   ├── auth_routes.py      # API đăng nhập, đăng ký, OTP 2FA, quên mật khẩu, Google OAuth
 │   │   │   ├── admin_routes.py     # API quản lý người dùng & nhật ký hệ thống dành cho admin
 │   │   │   ├── job_routes.py       # API tạo/xem/xóa vị trí tuyển dụng và cập nhật trọng số chấm điểm
-│   │   │   └── candidate_routes.py # API tải CV, lọc/xếp hạng, auto-triage, phỏng vấn AI và xuất CSV
+│   │   │   └── candidate_routes.py # API nộp CV (hàng đợi 202), trạng thái upload, lọc/xếp hạng, auto-triage, phỏng vấn AI, xuất CSV
 │   │   ├── auth/            # JWT token handler, băm mật khẩu, OTP 2FA & quản lý User
 │   │   │   ├── security.py         # Băm mật khẩu scrypt, JWT, cookie/CSRF, giới hạn đăng nhập
 │   │   │   ├── otp_store.py        # Mã OTP 2FA trên PostgreSQL (UPSERT + khóa dòng FOR UPDATE)
@@ -72,15 +76,18 @@ cv-jd-matcher/
 │   │   │   ├── ocr.py              # OCR bằng OpenAI Vision cho file ảnh
 │   │   │   └── extractor.py        # Gọi OpenAI API bóc tách văn bản sang JSON có cấu trúc
 │   │   ├── job/             # Quản lý Vị trí tuyển dụng (JD) & Lưu trữ Pipeline ứng viên
-│   │   │   └── storage.py          # Truy vấn PostgreSQL JSONB & Batch Update không N+1
+│   │   │   ├── storage.py          # Truy vấn PostgreSQL JSONB & Batch Update không N+1
+│   │   │   └── queue.py            # Hàng đợi upload CV bất đồng bộ (bảng upload_jobs, worker nền, retry, khôi phục)
 │   │   ├── matching/        # Vector Embeddings & Thuật toán đối chiếu chấm điểm Hybrid
 │   │   │   ├── embeddings.py       # Xử lý vector embedding cục bộ để so khớp ngữ nghĩa kỹ năng
-│   │   │   └── matcher.py          # Thuật toán lai (Hybrid) tính điểm tương thích
+│   │   │   ├── matcher.py          # Thuật toán lai (Hybrid) tính điểm tương thích
+│   │   │   └── safety.py           # Chống prompt injection & cảnh báo lệch điểm Embedding/LLM
 │   │   └── main.py          # Entry point FastAPI (lifespan Connection Pool, CORS & gắn routers)
 │   ├── docker/              # Đóng gói container Backend cho các môi trường
 │   │   ├── Dockerfile              # Đóng gói FastAPI (PyTorch CPU + tự chạy Alembic upgrade)
 │   │   └── entrypoint.sh           # Script chạy migration trước khi bật Uvicorn
-│   ├── migrations/          # Lịch sử phiên bản schema PostgreSQL (Alembic)
+│   ├── eval/                # Tập 30 cặp CV–JD có nhãn + script hiệu chỉnh ngưỡng/trọng số (dataset.json, run_eval.py)
+│   ├── migrations/          # Lịch sử phiên bản schema PostgreSQL (Alembic: 0001 schema gốc, 0002 upload_jobs)
 │   ├── scripts/
 │   │   └── migrate_sqlite_to_postgres.py # Công cụ chuyển dữ liệu từ file SQLite cũ sang Postgres
 │   ├── tests/               # Bộ test pytest (giả lập LLM và model embedding, không cần mạng)
@@ -198,6 +205,17 @@ ALLOW_REGISTRATION=true
 
 # Tùy chọn: Client ID từ Google Cloud Console để bật nút Đăng nhập bằng Google
 # GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
+
+# Tùy chọn: Hàng đợi upload CV bất đồng bộ
+# UPLOAD_MODE=async           # async (mặc định, API trả 202) | inline (xử lý ngay trong request, dùng khi debug/test)
+# UPLOAD_WORKERS=2            # số luồng worker nền mỗi tiến trình backend (0 = tắt)
+# UPLOAD_MAX_ATTEMPTS=2       # số lần thử tối đa với lỗi tạm thời (mạng/OpenAI)
+# UPLOAD_MAX_BYTES=15728640   # dung lượng tối đa mỗi file CV (15MB)
+# UPLOAD_STALE_SECONDS=600    # việc "processing" quá thời gian này bị coi là treo và đưa lại hàng đợi
+# UPLOAD_RETENTION_DAYS=7     # số ngày giữ lịch sử upload đã xong/thất bại
+
+# Tùy chọn: Ngưỡng cảnh báo khi điểm Embedding và LLM chênh nhau (mặc định 35 điểm)
+# SCORE_DIVERGENCE_THRESHOLD=35
 ```
 
 Chạy Alembic để tạo schema PostgreSQL (và di chuyển dữ liệu từ bản sao lưu SQLite cũ nếu cần):
@@ -250,6 +268,7 @@ BACKEND_URL=http://127.0.0.1:8000 npm run dev
    alembic upgrade head   # cập nhật schema PostgreSQL trước khi khởi động
    uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips=127.0.0.1
    ```
+   > Mỗi tiến trình uvicorn chạy `UPLOAD_WORKERS` luồng xử lý CV nền (ví dụ `--workers 2` × `UPLOAD_WORKERS=2` = 4 CV song song). Điều chỉnh theo hạn mức rate-limit OpenAI và tài nguyên máy.
 2. **Frontend (Next.js)**:
    ```bash
    cd frontend
@@ -270,6 +289,8 @@ BACKEND_URL=http://127.0.0.1:8000 npm run dev
 - **Đổi tên miền / chia origin**: cookie là cookie cùng origin với giao diện, nên phải truy cập API qua proxy `/api` của Next.js (hoặc reverse proxy cùng tên miền), không gọi trực tiếp backend từ một origin khác.
 - **Xác minh email & Quên mật khẩu (SMTP)**: khi cấu hình `SMTP_HOST` (hoặc đặt `REQUIRE_EMAIL_VERIFICATION=true`), người dùng tự đăng ký phải bấm liên kết xác minh trong email trước khi đăng nhập. Link đặt lại mật khẩu gắn với `token_version` hiện tại nên **chỉ dùng được một lần duy nhất** và đồng thời thu hồi mọi phiên đăng nhập cũ. Khi tài khoản đã xác minh email, đăng nhập Google cùng email sẽ **tự động liên kết** an toàn (nếu chưa xác minh email thì vẫn chặn để tránh chiếm tài khoản).
 - **Xác thực 2 bước (2FA OTP qua Email)**: khi đã cấu hình `SMTP_HOST` (hoặc đặt `REQUIRE_LOGIN_OTP=true`), đăng nhập bằng Email + Mật khẩu sẽ yêu cầu bước thứ 2 là nhập mã OTP 6 chữ số gửi về email (hiệu lực 10 phút, dùng 1 lần). Mã OTP được băm HMAC-SHA256 trước khi lưu vào PostgreSQL và tự hủy ngay sau 5 lần nhập sai liên tiếp. (Đăng ký lần đầu qua link xác minh email và đăng nhập bằng Google vào thẳng ứng dụng).
+- **Chống Prompt Injection**: nội dung CV/JD (kể cả chữ ẩn, OCR, ký tự zero-width) luôn bị coi là *dữ liệu*, không phải chỉ dẫn. `app/matching/safety.py` (1) bọc tài liệu trong thẻ `<untrusted_document>` và vô hiệu hóa thẻ đóng giả mạo, (2) loại ký tự ẩn/điều khiển và giới hạn độ dài, (3) thêm chỉ dẫn hệ thống yêu cầu LLM bỏ qua mọi mệnh lệnh nằm trong tài liệu, (4) quét heuristic cả văn bản gốc lẫn dữ liệu đã trích xuất để phát hiện câu như "bỏ qua mọi chỉ dẫn / chấm 100 điểm / reveal system prompt". Khi phát hiện, hồ sơ **vẫn được chấm** nhưng gắn cảnh báo `⚠ Cần kiểm tra` cho HR. Đây là lớp giảm thiểu, không phải bảo đảm tuyệt đối — HR vẫn nên xem lại các hồ sơ có cảnh báo.
+- **Cảnh báo lệch điểm Embedding ↔ LLM**: khi `|Embedding − LLM| ≥ SCORE_DIVERGENCE_THRESHOLD` (mặc định 35 điểm, chỉ khi có model embedding thật) hồ sơ được gắn cảnh báo vì có thể LLM bị thao túng hoặc việc trích xuất sai.
 - **Nhật ký hoạt động (Audit Log)**: mọi thao tác quản trị và phân quyền (thiết lập admin, tạo user, xin/duyệt/từ chối quyền nhà tuyển dụng, đổi vai trò, khóa/mở khóa, đặt lại mật khẩu, xóa vị trí…) đều được lưu vào bảng `audit_logs` và xem được tại `/admin/audit`.
 
 ---
@@ -288,6 +309,20 @@ pytest
 ```
 
 Nếu phát hiện một lỗi mà chưa kịp sửa, bạn có thể viết trước test tái hiện lỗi đó và đánh dấu `@pytest.mark.xfail(strict=True)`; khi sửa xong, pytest sẽ nhắc bỏ dấu `xfail`.
+
+### Đánh giá chất lượng chấm điểm (ngưỡng & trọng số)
+
+`backend/eval/dataset.json` gồm **30 cặp CV–JD có nhãn** (`fit` / `maybe` / `nofit`, 6 JD × 12 CV tổng hợp, không chứa dữ liệu cá nhân thật) dùng để kiểm chứng trọng số Embedding/LLM, ngưỡng 75/50 và ngưỡng khớp kỹ năng cosine (`SKILL_MATCH_THRESHOLD = 0.62`):
+
+```bash
+make eval                        # offline, không tốn token: đo tín hiệu khớp kỹ năng chính xác
+make eval ARGS="--mock-llm"      # offline với LLM giả lập: kiểm tra bảng quét trọng số w = 0..100% & phân bố 90/75/50
+make eval-live                   # gọi embedding + OpenAI thật, lưu điểm vào backend/eval/scores.json
+# Phân tích lại điểm đã lưu (quét w = 0..100%, ngưỡng fit/maybe tối ưu, ngưỡng cosine):
+cd backend && ./venv/bin/python -m eval.run_eval --scores eval/scores.json
+```
+
+Báo cáo gồm Spearman, AUC (fit vs nofit, maybe vs nofit), accuracy theo ngưỡng và ngưỡng tối ưu cho từng trọng số. Hãy chạy `make eval-live` trước khi đổi `DEFAULT_EMBEDDING_WEIGHT`, các ngưỡng trong `matcher.py` hoặc ngưỡng cosine; 30 cặp là mẫu nhỏ nên coi kết quả là chỉ báo định hướng, và nên bổ sung CV thực đã ẩn danh khi có.
 
 ---
 
@@ -321,7 +356,9 @@ Nếu phát hiện một lỗi mà chưa kịp sửa, bạn có thể viết tr�
 | **GET** | `/api/jobs/{job_id}` | *(Đã đăng nhập)* Lấy thông tin chi tiết của một vị trí tuyển dụng |
 | **PATCH** | `/api/jobs/{job_id}/weights` | *(Admin / Chủ job)* Cập nhật tỷ lệ trọng số chấm điểm (`embedding_weight` 0–100%) và tính lại điểm ứng viên |
 | **DELETE** | `/api/jobs/{job_id}` | *(Admin / Chủ job)* Xóa vị trí tuyển dụng và toàn bộ hồ sơ ứng viên đi kèm |
-| **POST** | `/api/jobs/{job_id}/candidates` | *(Đã đăng nhập)* Upload danh sách CV ứng viên; lưu `owner_id` là người tải lên |
+| **POST** | `/api/jobs/{job_id}/candidates` | *(Đã đăng nhập)* Đưa danh sách CV vào hàng đợi xử lý nền, trả **202** + `uploads[]` (`id`, `status`: `queued/processing/done/failed`); lưu `owner_id` là người tải lên. `UPLOAD_MODE=inline` xử lý ngay và trả `candidates`/`errors` (200) |
+| **GET** | `/api/jobs/{job_id}/uploads` | *(Đã đăng nhập)* Trạng thái xử lý các CV đã nộp (admin/chủ job thấy tất cả, người khác chỉ thấy file của mình) — dùng để polling |
+| **GET** | `/api/uploads/{upload_id}` | *(Chủ file / chủ job / Admin)* Trạng thái một file trong hàng đợi (`attempts`, `error`, `candidate_id`) |
 | **GET** | `/api/jobs/{job_id}/candidates` | *(Đã đăng nhập)* Xem danh sách ứng viên (admin/chủ job thấy tất cả; tài khoản khác chỉ thấy CV của mình) |
 | **POST** | `/api/jobs/{job_id}/candidates/auto-triage` | *(Admin / Chủ job)* Sàng lọc nhanh hàng loạt hồ sơ `Mới nộp` theo ngưỡng điểm AI (Shortlist / Từ chối) |
 | **GET** | `/api/jobs/{job_id}/candidates/export` | *(Admin / Chủ job)* Xuất bảng xếp hạng ứng viên ra file CSV (UTF-8 BOM chuẩn tiếng Việt cho Excel) |
@@ -337,10 +374,11 @@ Nếu phát hiện một lỗi mà chưa kịp sửa, bạn có thể viết tr�
 1. **Chi phí API OpenAI**: Mỗi CV gửi lên sẽ thực hiện 2 lượt gọi mô hình (1 lượt để trích xuất thông tin có cấu trúc, 1 lượt để đối chiếu & đánh giá). Sử dụng các model nhỏ như `gpt-4o-mini` giúp tối ưu chi phí cho lượng hồ sơ lớn.
 2. **File ảnh & OCR**: `parser.py` đọc text trực tiếp từ PDF/DOCX/TXT/MD. Với file ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`), hệ thống tự động gọi OpenAI Vision (`ocr.py`, tối đa 15MB) để trích xuất chữ; bạn có thể tắt tính năng này bằng `ENABLE_OCR=false`. Lưu ý: `ocr.py` hiện chỉ hỗ trợ trực tiếp định dạng ảnh (`image/*`), chưa hỗ trợ trực tiếp file PDF quét dạng ảnh.
 3. **Bảo mật, Phân quyền & Ghi đồng thời trên PostgreSQL**: Hệ thống tích hợp xác thực JWT + cookie `HttpOnly` chống CSRF, giới hạn tốc độ đăng nhập/đăng ký, phân quyền 3 vai trò (`admin`, `recruiter`, `viewer`) và quyền sở hữu trên từng Job/CV. Dữ liệu lưu trên PostgreSQL 16 với Connection Pool (`psycopg_pool`), khóa mức dòng `SELECT ... FOR UPDATE` chống race-condition cho mã OTP 2FA và quản trị viên cuối cùng, cùng truy vấn Batch JSONB không bị N+1 query.
-4. **Mở rộng hàng đợi (Queue)**: Đối với các hệ thống cần xử lý hàng trăm CV cùng một lúc, nên sử dụng các kiến trúc hàng đợi bất đồng bộ (như Celery với Redis) để tránh tình trạng timeout yêu cầu HTTP từ phía client.
+4. **Hàng đợi upload (Queue)**: CV được lưu tạm vào bảng PostgreSQL `upload_jobs` (cột `content`, xóa ngay khi xử lý xong) và xử lý bởi worker nền trong chính tiến trình backend, nên không cần Redis/Celery và không còn timeout HTTP khi nộp nhiều CV. Mỗi file thử lại tối đa `UPLOAD_MAX_ATTEMPTS` lần với lỗi tạm thời; lỗi do nội dung file (sai định dạng, OCR rỗng…) thất bại ngay. Việc `processing` bị treo (backend chết giữa chừng) tự quay lại hàng đợi sau `UPLOAD_STALE_SECONDS`. Khi cần mở rộng ngang hoặc hàng chục nghìn CV/ngày, có thể chuyển sang Celery/Redis; giao diện hàng đợi (`enqueue/claim/process_one`) được tách riêng trong `app/job/queue.py` để thay thế dễ dàng.
+5. **Tương thích ngược API upload**: client cũ đọc `candidates`/`errors` ngay trong phản hồi sẽ không còn nhận kết quả ngay ở chế độ `async` (mặc định); hãy polling `GET /api/jobs/{id}/uploads` hoặc đặt `UPLOAD_MODE=inline`.
 
 ---
 
 ## 📄 Giấy phép
 
-Dự án được phân phối dưới giấy phép MIT License. Bạn hoàn toàn có thể sử dụng và sửa đổi cho mục đích nội bộ hoặc thương mại.
+Dự án được phân phối dưới giấy phép MIT License — xem toàn văn trong file [`LICENSE`](./LICENSE). Bạn hoàn toàn có thể sử dụng và sửa đổi cho mục đích nội bộ hoặc thương mại.
