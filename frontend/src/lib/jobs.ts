@@ -9,6 +9,7 @@ import type {
   Job,
   UpdateCandidatePayload,
   UpdateJobWeightsResponse,
+  UploadJob,
   UploadResponse,
 } from "./types";
 
@@ -33,6 +34,9 @@ export function uploadCandidates(jobId: string, files: File[]) {
   for (const f of files) body.append("files", f);
   return api<UploadResponse>(`/jobs/${encodeURIComponent(jobId)}/candidates`, { method: "POST", body });
 }
+
+export const listUploads = (jobId: string) =>
+  api<UploadJob[]>(`/jobs/${encodeURIComponent(jobId)}/uploads`);
 
 export const deleteCandidate = (id: string) => api(`/candidates/${encodeURIComponent(id)}`, { method: "DELETE" });
 

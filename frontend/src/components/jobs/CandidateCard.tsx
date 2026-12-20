@@ -307,6 +307,15 @@ export function CandidateCard({
           <span className={`inline-flex items-center rounded-[6px] border px-2 py-0.5 text-[11px] font-semibold ${RATING_BADGE[rating]}`}>
             {m.recommendation || RATING_LABEL[rating]}
           </span>
+          {(m.warnings?.length ?? 0) > 0 && (
+            <span
+              data-testid="candidate-warning-badge"
+              title={m.warnings?.join("\n")}
+              className="inline-flex items-center rounded-[6px] border border-amber/40 bg-amber-soft px-2 py-0.5 text-[11px] font-semibold text-amber"
+            >
+              ⚠ Cần kiểm tra
+            </span>
+          )}
         </div>
 
         {/* CỘT 2: Thông tin ứng viên & Tóm tắt 2 dòng */}

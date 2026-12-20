@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { CV_ACCEPT, errorMessage, formatDate, uploadCandidates } from "@/lib/jobs";
-import type { Candidate, Job, UploadError } from "@/lib/types";
+import { useEffect, useRef, useState } from "react";
+import { CV_ACCEPT, errorMessage, formatDate, listCandidates, listUploads, uploadCandidates } from "@/lib/jobs";
+import type { Candidate, Job, UploadError, UploadJob } from "@/lib/types";
 import { Alert, Button, Skeleton, Spinner } from "@/components/ui";
 import { Card, Chip, ChipList } from "./bits";
 import { DropZone } from "./DropZone";
@@ -157,6 +157,28 @@ export function JobHeader({
   );
 }
 
+const UPLOAD_STATUS_META: Record<
+  UploadJob["status"],
+  { label: string; badgeClass: string }
+> = {
+  queued: {
+    label: "Đang chờ",
+    badgeClass: "border-line bg-subtle text-soft",
+  },
+  processing: {
+    label: "Đang phân tích…",
+    badgeClass: "border-accent/30 bg-accent-soft text-accent",
+  },
+  done: {
+    label: "Hoàn tất",
+    badgeClass: "border-positive/30 bg-positive-soft text-positive",
+  },
+  failed: {
+    label: "Lỗi",
+    badgeClass: "border-danger/30 bg-danger-soft text-danger",
+  },
+};
+
 export function CvUpload({
   jobId,
   recruiterMode,
@@ -167,24 +189,88 @@ export function CvUpload({
   onUploaded: (c: Candidate[]) => void;
 }) {
   const [busyCount, setBusyCount] = useState(0);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [uploadItems, setUploadItems] = useState<UploadJob[]>([]);
   const [error, setError] = useState("");
   const [fileErrors, setFileErrors] = useState<UploadError[]>([]);
   const [ok, setOk] = useState("");
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  /** Hỏi trạng thái hàng đợi mỗi ~1,5 giây cho tới khi mọi tệp vừa nộp xong (done/failed). */
+  async function waitForUploads(initial: UploadJob[]): Promise<UploadJob[]> {
+    const countFinished = (items: UploadJob[]) =>
+      items.filter((u) => u.status === "done" || u.status === "failed").length;
+
+    let ordered = initial;
+    const initialDone = countFinished(ordered);
+    setUploadItems(ordered);
+    setProgress({ done: initialDone, total: initial.length });
+    if (initialDone >= initial.length) return ordered;
+
+    const deadline = Date.now() + 15 * 60 * 1000;
+    while (mounted.current && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (!mounted.current) break;
+      const fetched = await listUploads(jobId);
+      const byId = new Map(fetched.map((u) => [u.id, u]));
+      ordered = initial.map((u) => byId.get(u.id) ?? u);
+      const finished = countFinished(ordered);
+      if (mounted.current) {
+        setUploadItems(ordered);
+        setProgress({ done: finished, total: initial.length });
+      }
+      if (finished >= initial.length) return ordered;
+    }
+    return ordered;
+  }
 
   async function upload(files: File[]) {
     setError("");
     setFileErrors([]);
     setOk("");
     setBusyCount(files.length);
+    setUploadItems([]);
+    setProgress({ done: 0, total: files.length });
     try {
       const res = await uploadCandidates(jobId, files);
-      onUploaded(res.candidates);
-      setFileErrors(res.errors);
-      setOk(`Đã phân tích và đối chiếu thành công ${res.candidates.length}/${files.length} hồ sơ.`);
+      if (res.uploads?.length && !res.candidates?.length) {
+        // Chế độ bất đồng bộ (HTTP 202): CV nằm trong hàng đợi, theo dõi tiến độ từng file rồi nạp kết quả.
+        const finished = await waitForUploads(res.uploads);
+        if (!mounted.current) return;
+        const doneIds = new Set(finished.filter((u) => u.status === "done" && u.candidate_id).map((u) => u.candidate_id));
+        const added = doneIds.size ? (await listCandidates(jobId)).filter((c) => doneIds.has(c.id)) : [];
+        onUploaded(added);
+        setFileErrors(finished.filter((u) => u.status === "failed").map((u) => ({ filename: u.filename, detail: u.error || "Xử lý thất bại." })));
+        const pending = res.uploads.length - finished.filter((u) => u.status === "done" || u.status === "failed").length;
+        if (pending > 0) {
+          setOk(
+            `Đã xử lý ${added.length}/${files.length} hồ sơ; ${pending} hồ sơ vẫn đang chạy nền, hãy tải lại trang sau ít phút.`,
+          );
+        } else if (added.length > 0) {
+          setOk(`Đã phân tích và đối chiếu thành công ${added.length}/${files.length} hồ sơ.`);
+        }
+      } else {
+        const added = res.candidates ?? [];
+        onUploaded(added);
+        setFileErrors(res.errors ?? []);
+        if (added.length > 0) {
+          setOk(`Đã phân tích và đối chiếu thành công ${added.length}/${files.length} hồ sơ.`);
+        }
+      }
     } catch (err) {
-      setError(errorMessage(err));
+      if (mounted.current) setError(errorMessage(err));
     } finally {
-      setBusyCount(0);
+      if (mounted.current) {
+        setBusyCount(0);
+        setProgress(null);
+        setUploadItems([]);
+      }
     }
   }
 
@@ -208,8 +294,31 @@ export function CvUpload({
       />
       <div className="mt-3 empty:hidden">
         {busyCount > 0 && (
-          <div className="surface-card mb-3 px-4 py-3">
-            <Spinner label={`Hệ thống đang đọc và đối chiếu ${busyCount} hồ sơ CV với JD…`} />
+          <div className="surface-card mb-3 px-4 py-3" data-testid="cv-upload-progress">
+            <Spinner
+              label={
+                progress
+                  ? `Hệ thống đang xử lý nền ${progress.done}/${progress.total} hồ sơ CV (có thể mất vài chục giây)…`
+                  : `Đang gửi ${busyCount} hồ sơ CV…`
+              }
+            />
+            {uploadItems.length > 0 && (
+              <ul className="mt-2.5 divide-y divide-line border-t border-line pt-2 text-xs">
+                {uploadItems.map((item) => {
+                  const meta = UPLOAD_STATUS_META[item.status] ?? UPLOAD_STATUS_META.queued;
+                  return (
+                    <li key={item.id} className="flex items-center justify-between gap-3 py-1.5">
+                      <span className="min-w-0 truncate font-medium text-ink">{item.filename}</span>
+                      <span
+                        className={`shrink-0 rounded-[6px] border px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                      >
+                        {meta.label}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         )}
         {error && (

@@ -140,6 +140,8 @@ export interface MatchResult {
   concerns: string[];
   explanation: string;
   recommendation: string;
+  /** Cảnh báo: nghi ngờ prompt injection, điểm Embedding/LLM lệch bất thường. */
+  warnings?: string[];
 }
 
 export type CandidateStatus = "new" | "shortlisted" | "interview" | "hired" | "rejected";
@@ -193,7 +195,24 @@ export interface UploadError {
   detail: string;
 }
 
+export type UploadStatus = "queued" | "processing" | "done" | "failed";
+
+export interface UploadJob {
+  id: string;
+  job_id: string;
+  filename: string;
+  status: UploadStatus;
+  attempts: number;
+  error: string;
+  candidate_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface UploadResponse {
-  candidates: Candidate[];
-  errors: UploadError[];
+  /** Hàng đợi bất đồng bộ (HTTP 202): theo dõi tiến độ bằng polling. */
+  uploads?: UploadJob[];
+  /** Chỉ có ở chế độ inline (UPLOAD_MODE=inline). */
+  candidates?: Candidate[];
+  errors?: UploadError[];
 }
