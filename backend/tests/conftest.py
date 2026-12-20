@@ -97,7 +97,7 @@ def tmp_db(_postgres_test_schema, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", _postgres_test_schema)
     db.open_pool(_postgres_test_schema)
     with db.get_conn() as conn:
-        conn.execute("TRUNCATE TABLE candidates, jobs, audit_logs, email_otps, users CASCADE")
+        conn.execute("TRUNCATE TABLE upload_jobs, candidates, jobs, audit_logs, email_otps, users CASCADE")
     return _postgres_test_schema
 
 
@@ -142,6 +142,8 @@ def client(tmp_db, monkeypatch):
     from app.main import app
 
     monkeypatch.setattr(embeddings, "is_available", lambda: False)
+    # Mặc định các test xử lý upload ngay trong request (không chạy worker nền) để kết quả xác định.
+    monkeypatch.setenv("UPLOAD_MODE", "inline")
     # Các test API về job/ứng viên chạy dưới quyền một admin giả (không cần đăng nhập thật).
     app.dependency_overrides[get_current_user] = lambda: TEST_ADMIN
     try:
