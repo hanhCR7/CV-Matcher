@@ -16,7 +16,7 @@ FRONTEND_PORT ?= 3000
 	dev backend frontend \
 	db-up db-down db-logs db-psql db-backup \
 	migrate migrate-down migrate-new import-sqlite \
-	test lint \
+	test lint eval eval-live \
 	docker-up docker-down docker-restart docker-logs docker-ps
 
 help: ## Hiển thị danh sách lệnh hỗ trợ
@@ -44,6 +44,8 @@ help: ## Hiển thị danh sách lệnh hỗ trợ
 	@echo "  [Kiểm thử]"
 	@echo "    make test            Chạy toàn bộ pytest trên DB kiểm thử cv_matcher_test"
 	@echo "    make lint            Kiểm tra ESLint cho Frontend Next.js"
+	@echo "    make eval            Đánh giá ngưỡng/trọng số trên tập CV-JD có nhãn (offline)"
+	@echo "    make eval-live       Như trên nhưng gọi embedding + OpenAI thật (tốn token)"
 	@echo ""
 	@echo "  [Full Docker Compose - Chạy trọn bộ 3 container]"
 	@echo "    make docker-up       Build và chạy trọn bộ db + backend + frontend"
@@ -131,6 +133,12 @@ import-sqlite: db-up
 # ---------------------------------------------------------------------------
 test: db-up
 	$(PYTEST) -c backend/pytest.ini backend/tests $(ARGS)
+
+eval: ## Đánh giá ngưỡng/trọng số trên tập CV-JD có nhãn (offline, không tốn token)
+	cd backend && ./venv/bin/python -m eval.run_eval $(ARGS)
+
+eval-live: ## Đánh giá với embedding + OpenAI thật, lưu điểm vào backend/eval/scores.json
+	cd backend && ./venv/bin/python -m eval.run_eval --live --save eval/scores.json $(ARGS)
 
 lint:
 	cd frontend && npm run lint

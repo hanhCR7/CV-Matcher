@@ -16,6 +16,7 @@ RUN pip install --upgrade pip && \
 COPY alembic.ini .
 COPY migrations ./migrations
 COPY scripts ./scripts
+COPY eval ./eval
 COPY app ./app
 COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 

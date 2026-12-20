@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from ..core.models import InterviewGuide, InterviewQuestionItem, MatchResult, ParsedCV, ParsedJob
 from ..document.extractor import _call_json
+from ..matching import safety
 
 INTERVIEW_SYSTEM_PROMPT = """Bạn là Người phỏng vấn tuyển dụng giàu kinh nghiệm, có phong cách trò chuyện chân thành, cởi mở và tôn trọng ứng viên.
 Bạn nhận được dữ liệu JSON của Hồ sơ ứng viên (CV), Mô tả công việc (JD) và Kết quả đối chiếu nội bộ.
@@ -38,16 +39,16 @@ Ví dụ đối chiếu cách đặt câu hỏi:
   + question: "Mình thấy bạn từng tham gia vận hành hệ thống GMES tại nhà máy — bạn có thể chia sẻ thêm về những mảng việc mình trực tiếp phụ trách trên hệ thống này, cùng một sự cố thực tế đáng nhớ mà bạn từng xử lý không?"
   + why_ask: "Tìm hiểu sâu hơn phạm vi phụ trách thực tế trên hệ thống GMES so với yêu cầu vận hành của vị trí."
   + expected_signals: "Chia sẻ cụ thể đầu việc hằng ngày (giám sát, phân quyền, xử lý lỗi kết nối thiết bị hoặc làm việc với vendor) và cách khoanh vùng nguyên nhân khi xử lý sự cố."
-"""
+""" + "\n" + safety.UNTRUSTED_NOTICE
 
 
 def generate_interview_guide(cv: ParsedCV, job: ParsedJob, match: MatchResult) -> InterviewGuide:
     payload = (
-        f"CV ứng viên (JSON):\n{cv.model_dump_json()}\n\n"
-        f"Mô tả công việc JD (JSON):\n{job.model_dump_json()}\n\n"
+        f"CV ứng viên (JSON):\n{safety.wrap_untrusted(cv.model_dump_json(), label='cv_json')}\n\n"
+        f"Mô tả công việc JD (JSON):\n{safety.wrap_untrusted(job.model_dump_json(), label='jd_json')}\n\n"
         "Ghi chú phân tích nội bộ cho HR (CHỈ dùng làm ngữ cảnh nội bộ cho why_ask/expected_signals, "
         "tuyệt đối KHÔNG nhắc tới 'bản đối chiếu/đối sánh' trong câu hỏi nói với ứng viên):\n"
-        f"{match.model_dump_json()}"
+        f"{safety.wrap_untrusted(match.model_dump_json(), label='match_json')}"
     )
     data = _call_json(INTERVIEW_SYSTEM_PROMPT, payload, max_completion_tokens=2000)
 

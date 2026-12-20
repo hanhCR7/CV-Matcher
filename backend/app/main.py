@@ -17,7 +17,7 @@ from .api.auth_routes import router as auth_router
 from .api.candidate_routes import router as candidates_router, upload_candidates
 from .api.job_routes import create_job_from_file, router as jobs_router
 from .core import db
-from .job import storage
+from .job import queue as upload_queue, storage
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("cv-jd-matcher")
@@ -27,9 +27,11 @@ logger = logging.getLogger("cv-jd-matcher")
 async def _lifespan(_app: FastAPI):
     db.open_pool()
     storage.init_db()
+    upload_queue.start_workers()
     try:
         yield
     finally:
+        upload_queue.stop_workers()
         db.close_pool()
 
 

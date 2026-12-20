@@ -14,6 +14,7 @@ from ..core.models import (
     CandidateOut,
     UpdateCandidateRequest,
     UploadError,
+    UploadJobOut,
     UploadResponse,
 )
 from ..core.permissions import (
@@ -22,9 +23,7 @@ from ..core.permissions import (
     ensure_can_modify_job,
     get_current_user,
 )
-from ..document import extractor, parser
-from ..job import storage
-from ..matching import matcher
+from ..job import queue as upload_queue, storage
 
 logger = logging.getLogger("cv-jd-matcher")
 
@@ -34,37 +33,72 @@ router = APIRouter(tags=["candidates"])
 @router.post("/api/jobs/{job_id}/candidates", response_model=UploadResponse)
 def upload_candidates(
     job_id: str,
+    response: Response,
     files: list[UploadFile] = File(...),
     user: user_store.User = Depends(get_current_user),
 ):
+    """Nhận CV vào hàng đợi xử lý nền (HTTP 202); client polling `GET /api/jobs/{id}/uploads`.
+
+    `UPLOAD_MODE=inline` xử lý ngay trong request và trả `candidates`/`errors` như trước (HTTP 200).
+    """
     job = storage.get_job(job_id)
     if job is None:
         raise HTTPException(404, "Không tìm thấy job.")
     # Mọi tài khoản đã đăng nhập đều được nộp CV; chủ job / admin xem và xóa được tất cả,
     # người khác chỉ xem và xóa được CV do chính mình tải lên.
 
-    candidates = []
-    errors: list[UploadError] = []
-
+    limit = upload_queue.max_bytes()
+    uploads: list[UploadJobOut] = []
     for file in files:
         name = file.filename or "(không tên)"
-        try:
-            content = file.file.read()
-            raw_text = parser.extract_text(name, content)
-            parsed_cv = extractor.extract_cv(raw_text)
-            match_result = matcher.match_cv_to_job(parsed_cv, job.parsed)
-            if job.embedding_weight != matcher.DEFAULT_EMBEDDING_WEIGHT:
-                match_result = matcher.recompute_match_score(match_result, job.embedding_weight)
-            candidates.append(storage.add_candidate(job_id, name, parsed_cv, match_result, owner_id=user.id))
-        except Exception as exc:  # noqa: BLE001 - report per-file, keep processing rest
-            logger.exception("Failed to process %s", name)
-            errors.append(UploadError(filename=name, detail=str(exc)))
+        content = file.file.read(limit + 1)  # đọc dư 1 byte để phát hiện file quá lớn mà không nạp hết vào RAM
+        uploads.append(upload_queue.enqueue(job_id, user.id, name, content))
+
+    if upload_queue.mode() == "async":
+        response.status_code = 202
+        return UploadResponse(uploads=uploads)
+
+    # Chế độ inline: xử lý tuần tự ngay trong request.
+    candidates = []
+    errors: list[UploadError] = []
+    for i, up in enumerate(uploads):
+        if up.status == upload_queue.QUEUED:
+            up = upload_queue.process_one(up.id) or up
+            uploads[i] = up
+        cand = storage.get_candidate(up.candidate_id) if up.candidate_id else None
+        if cand is not None:
+            candidates.append(cand)
+        else:
+            errors.append(UploadError(filename=up.filename, detail=up.error or "Xử lý thất bại."))
 
     if errors and not candidates:
         details = "\n".join(f"{e.filename}: {e.detail}" for e in errors)
         raise HTTPException(422, "Không xử lý được file nào.\n" + details)
 
-    return UploadResponse(candidates=candidates, errors=errors)
+    return UploadResponse(uploads=uploads, candidates=candidates, errors=errors)
+
+
+@router.get("/api/jobs/{job_id}/uploads", response_model=list[UploadJobOut])
+def list_job_uploads(job_id: str, user: user_store.User = Depends(get_current_user)):
+    """Trạng thái xử lý CV trong hàng đợi (chủ job/admin thấy tất cả, người khác chỉ thấy file của mình)."""
+    job = storage.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Không tìm thấy job.")
+    if can_modify_job(user, job):
+        return upload_queue.list_uploads(job_id)
+    return upload_queue.list_uploads(job_id, owner_id=user.id)
+
+
+@router.get("/api/uploads/{upload_id}", response_model=UploadJobOut)
+def get_upload_status(upload_id: str, user: user_store.User = Depends(get_current_user)):
+    found = upload_queue.get_upload(upload_id)
+    if found is None:
+        raise HTTPException(404, "Không tìm thấy tác vụ upload.")
+    upload, owner_id = found
+    job = storage.get_job(upload.job_id)
+    if owner_id != user.id and (job is None or not can_modify_job(user, job)):
+        raise HTTPException(404, "Không tìm thấy tác vụ upload.")
+    return upload
 
 
 @router.get("/api/jobs/{job_id}/candidates", response_model=list[CandidateOut])

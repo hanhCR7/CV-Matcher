@@ -18,6 +18,7 @@ _load_failed = False
 _load_lock = threading.Lock()
 
 MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
+SKILL_MATCH_THRESHOLD = 0.62  # ngưỡng cosine để coi hai kỹ năng là "cùng một kỹ năng" (hiệu chỉnh bằng `python -m eval.run_eval --live`)
 
 
 def _get_model():
@@ -65,7 +66,9 @@ def semantic_similarity(text_a: str, text_b: str) -> float | None:
     return round((sim + 1) / 2 * 100, 1)
 
 
-def skill_overlap_score(cv_skills: list[str], jd_skills: list[str]) -> tuple[float, list[str], list[str]]:
+def skill_overlap_score(
+    cv_skills: list[str], jd_skills: list[str], threshold: float | None = None
+) -> tuple[float, list[str], list[str]]:
     """Embedding-based fuzzy skill matching: for each JD skill, find best semantic
     match among CV skills. Returns (score 0-100, matched_skills, missing_skills).
     Falls back to case-insensitive exact match if embeddings are unavailable.
@@ -87,7 +90,7 @@ def skill_overlap_score(cv_skills: list[str], jd_skills: list[str]) -> tuple[flo
     cv_vecs = embed(cv_skills)
     jd_vecs = embed(jd_skills)
     matched, missing = [], []
-    threshold = 0.62  # empirical threshold for "same skill" in this embedding space
+    threshold = SKILL_MATCH_THRESHOLD if threshold is None else threshold
     for i, jd_skill in enumerate(jd_skills):
         sims = [cosine_similarity(jd_vecs[i], cv_vecs[j]) for j in range(len(cv_skills))]
         best = max(sims) if sims else 0.0

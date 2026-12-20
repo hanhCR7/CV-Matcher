@@ -13,6 +13,7 @@ import os
 from openai import OpenAI
 
 from ..core.models import ParsedCV, ParsedJob
+from ..matching import safety
 
 _client: OpenAI | None = None
 MODEL = os.environ.get("OPENAI_MODEL")
@@ -172,10 +173,18 @@ Quy tắc:
 
 
 def extract_cv(raw_text: str) -> ParsedCV:
-    data = _call_json(CV_SYSTEM_PROMPT, raw_text, max_completion_tokens=2000)
+    data = _call_json(
+        CV_SYSTEM_PROMPT + "\n\n" + safety.UNTRUSTED_NOTICE,
+        safety.wrap_untrusted(raw_text, label="cv"),
+        max_completion_tokens=2000,
+    )
     return ParsedCV.model_validate(data)
 
 
 def extract_job(raw_text: str) -> ParsedJob:
-    data = _call_json(JD_SYSTEM_PROMPT, raw_text, max_completion_tokens=1500)
+    data = _call_json(
+        JD_SYSTEM_PROMPT + "\n\n" + safety.UNTRUSTED_NOTICE,
+        safety.wrap_untrusted(raw_text, label="jd"),
+        max_completion_tokens=1500,
+    )
     return ParsedJob.model_validate(data)

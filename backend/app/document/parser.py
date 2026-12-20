@@ -21,9 +21,22 @@ IMAGE_MIME_TYPES = {
     ".webp": "image/webp",
 }
 
+SUPPORTED_EXTENSIONS = (".pdf", ".docx", ".txt", ".md", *IMAGE_MIME_TYPES.keys())
+
 
 class UnsupportedFileType(Exception):
     pass
+
+
+def unsupported_file_message(filename: str) -> str:
+    return (
+        f"Không hỗ trợ định dạng file: {filename}. "
+        "Chỉ hỗ trợ .pdf, .docx, .txt, .md hoặc ảnh (.png, .jpg, .jpeg, .webp)"
+    )
+
+
+def is_supported_filename(filename: str) -> bool:
+    return filename.lower().endswith(SUPPORTED_EXTENSIONS)
 
 
 def extract_text(filename: str, content: bytes) -> str:
@@ -38,10 +51,7 @@ def extract_text(filename: str, content: bytes) -> str:
     for ext, mime_type in IMAGE_MIME_TYPES.items():
         if lower.endswith(ext):
             return _ocr(content, mime_type, f"{filename} là file ảnh")
-    raise UnsupportedFileType(
-        f"Không hỗ trợ định dạng file: {filename}. "
-        "Chỉ hỗ trợ .pdf, .docx, .txt, .md hoặc ảnh (.png, .jpg, .jpeg, .webp)"
-    )
+    raise UnsupportedFileType(unsupported_file_message(filename))
 
 
 def _ocr(content: bytes, mime_type: str, reason: str) -> str:
