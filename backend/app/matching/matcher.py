@@ -7,8 +7,9 @@ Combines two signals:
    judging whether experience is *relevant* (not just present), spotting red
    flags, and writing a human-readable explanation.
 
-final_score = 0.4 * embedding_score + 0.6 * llm_score  (falls back to 100%
-llm_score if the embedding model isn't available in this environment).
+final_score = w * embedding_score + (1 - w) * llm_score  (default w = 0.4;
+if the embedding model isn't available, embedding_score falls back to
+case-insensitive exact skill overlap while keeping the job's weight w).
 """
 from __future__ import annotations
 

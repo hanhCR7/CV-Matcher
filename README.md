@@ -8,7 +8,7 @@ Dự án sử dụng cơ chế **Chấm điểm Hybrid (Lai)** kết hợp giữ
 
 ## ✨ Các Tính Năng Nổi Bật
 
-- 📂 **Hỗ trợ đa định dạng**: Trích xuất nội dung văn bản từ các file CV/JD dạng `.pdf`, `.docx`, `.txt`, `.md` (bao gồm cả việc đọc bảng biểu trong file Word). File ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`) được đọc tự động bằng OCR qua OpenAI Vision.
+- 📂 **Hỗ trợ đa định dạng**: Trích xuất nội dung văn bản từ các file CV/JD dạng `.pdf`, `.docx`, `.txt`, `.md` (bao gồm cả việc đọc bảng biểu trong file Word). File ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`) và **PDF scan không có lớp text** (tự render từng trang ra PNG ngay trong RAM bằng `pypdfium2`) được đọc tự động bằng OCR qua OpenAI Vision.
 - 🧠 **Trích xuất dữ liệu có cấu trúc (Structured Extraction)**: Sử dụng OpenAI định dạng cấu trúc JSON chuẩn cho thông tin CV (Họ tên, Liên hệ, Kỹ năng, Học vấn, Kinh nghiệm làm việc chi tiết) và JD (Yêu cầu kỹ năng, Học vấn, Kinh nghiệm, Trách nhiệm).
 - 🎯 **Chấm điểm kết hợp Hybrid Matcher (Tùy chỉnh trọng số theo vị trí)**:
   - **Embedding Score (mặc định 40% trọng số)**: Sử dụng mô hình Vector Embedding đa ngôn ngữ chạy cục bộ (local) để tính độ tương đồng ngữ nghĩa của kỹ năng và profile tổng thể (ví dụ: nhận biết được `"ReactJS"` tương tự `"React"` hoặc `"Vue.js"` tương tự `"Vue"`).
@@ -73,7 +73,7 @@ cv-jd-matcher/
 │   │   │   └── models.py           # Định nghĩa các Schema dữ liệu Pydantic toàn hệ thống
 │   │   ├── document/        # Đọc tệp CV/JD, OCR ảnh & Trích xuất cấu trúc JSON
 │   │   │   ├── parser.py           # Trích xuất text từ tệp PDF/DOCX/TXT/MD
-│   │   │   ├── ocr.py              # OCR bằng OpenAI Vision cho file ảnh
+│   │   │   ├── ocr.py              # OCR bằng OpenAI Vision cho file ảnh & PDF scan (pypdfium2 in-memory PNG)
 │   │   │   └── extractor.py        # Gọi OpenAI API bóc tách văn bản sang JSON có cấu trúc
 │   │   ├── job/             # Quản lý Vị trí tuyển dụng (JD) & Lưu trữ Pipeline ứng viên
 │   │   │   ├── storage.py          # Truy vấn PostgreSQL JSONB & Batch Update không N+1
@@ -170,8 +170,9 @@ DATABASE_URL=postgresql://cvmatcher:cvmatcher@localhost:5433/cv_matcher
 # DB_POOL_MIN_SIZE=2
 # DB_POOL_MAX_SIZE=10
 
-# Tùy chọn: Bật/tắt OCR cho file ảnh (Mặc định: true)
+# Tùy chọn: Bật/tắt OCR cho file ảnh & PDF scan (Mặc định: true; tối đa 10 trang/PDF scan)
 ENABLE_OCR=true
+# OCR_MAX_PDF_PAGES=10
 
 # Tùy chọn: Thời hạn token đăng nhập (phút, mặc định 480) và email admin đầu tiên
 # ACCESS_TOKEN_MINUTES=480
@@ -269,13 +270,15 @@ BACKEND_URL=http://127.0.0.1:8000 npm run dev
    uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips=127.0.0.1
    ```
    > Mỗi tiến trình uvicorn chạy `UPLOAD_WORKERS` luồng xử lý CV nền (ví dụ `--workers 2` × `UPLOAD_WORKERS=2` = 4 CV song song). Điều chỉnh theo hạn mức rate-limit OpenAI và tài nguyên máy.
-2. **Frontend (Next.js)**:
+2. **Frontend (Next.js Standalone)**:
    ```bash
    cd frontend
    npm ci
    BACKEND_URL=http://127.0.0.1:8000 npm run build
-   BACKEND_URL=http://127.0.0.1:8000 npm run start -- -p 3000
+   cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/
+   PORT=3000 HOSTNAME=127.0.0.1 node .next/standalone/server.js
    ```
+   *(Hoặc chạy trực tiếp bằng container qua `frontend/Dockerfile` đã đóng gói sẵn bản standalone non-root).*
 3. **Reverse Proxy & Google OAuth**:
    - Đặt Nginx hoặc Caddy phía trước trỏ domain HTTPS về `127.0.0.1:3000` (Next.js tự proxy `/api/*` sang Backend; hoặc cấu hình proxy `/api/*` trực tiếp sang `127.0.0.1:8000` để giảm một bước trung gian).
    - Nếu dùng đăng nhập Google, hãy thêm đúng origin (`http://localhost:3000` khi phát triển hoặc `https://ten-mien-cua-ban` khi production) vào mục **Authorized JavaScript origins** trong Google Cloud Console.
@@ -351,7 +354,7 @@ Báo cáo gồm Spearman, AUC (fit vs nofit, maybe vs nofit), accuracy theo ngư
 | **PATCH** | `/api/users/{user_id}` | *(Admin)* Cập nhật vai trò, trạng thái khóa/mở, đặt lại mật khẩu, xác minh email, duyệt yêu cầu recruiter |
 | **GET** | `/api/audit-logs` | *(Admin)* Xem nhật ký hoạt động quản trị và phân quyền |
 | **POST** | `/api/jobs` | *(Admin / Recruiter)* Tạo mới Job từ nội dung JD văn bản dán trực tiếp (`{"raw_text": "..."}`) |
-| **POST** | `/api/jobs/upload` | *(Admin / Recruiter)* Tạo mới Job bằng cách upload file JD (`.pdf`, `.docx`, `.txt`, `.md`) |
+| **POST** | `/api/jobs/upload` | *(Admin / Recruiter)* Tạo mới Job bằng cách upload file JD (`.pdf`, `.docx`, `.txt`, `.md` hoặc ảnh `.png`, `.jpg`, `.jpeg`, `.webp` qua OCR; tối đa 15MB) |
 | **GET** | `/api/jobs` | *(Đã đăng nhập)* Lấy danh sách toàn bộ các vị trí tuyển dụng (Jobs) |
 | **GET** | `/api/jobs/{job_id}` | *(Đã đăng nhập)* Lấy thông tin chi tiết của một vị trí tuyển dụng |
 | **PATCH** | `/api/jobs/{job_id}/weights` | *(Admin / Chủ job)* Cập nhật tỷ lệ trọng số chấm điểm (`embedding_weight` 0–100%) và tính lại điểm ứng viên |
@@ -360,6 +363,7 @@ Báo cáo gồm Spearman, AUC (fit vs nofit, maybe vs nofit), accuracy theo ngư
 | **GET** | `/api/jobs/{job_id}/uploads` | *(Đã đăng nhập)* Trạng thái xử lý các CV đã nộp (admin/chủ job thấy tất cả, người khác chỉ thấy file của mình) — dùng để polling |
 | **GET** | `/api/uploads/{upload_id}` | *(Chủ file / chủ job / Admin)* Trạng thái một file trong hàng đợi (`attempts`, `error`, `candidate_id`) |
 | **GET** | `/api/jobs/{job_id}/candidates` | *(Đã đăng nhập)* Xem danh sách ứng viên (admin/chủ job thấy tất cả; tài khoản khác chỉ thấy CV của mình) |
+| **GET** | `/api/candidates/by-job` | *(Admin / Recruiter)* Lấy ứng viên gom theo `job_id` của các vị trí được quyền quản lý bằng 1 truy vấn SQL cho Dashboard |
 | **POST** | `/api/jobs/{job_id}/candidates/auto-triage` | *(Admin / Chủ job)* Sàng lọc nhanh hàng loạt hồ sơ `Mới nộp` theo ngưỡng điểm AI (Shortlist / Từ chối) |
 | **GET** | `/api/jobs/{job_id}/candidates/export` | *(Admin / Chủ job)* Xuất bảng xếp hạng ứng viên ra file CSV (UTF-8 BOM chuẩn tiếng Việt cho Excel) |
 | **PATCH** | `/api/candidates/{candidate_id}` | *(Admin / Chủ job)* Cập nhật trạng thái quy trình, ghi chú nội bộ HR và gửi email thông báo |
@@ -372,7 +376,7 @@ Báo cáo gồm Spearman, AUC (fit vs nofit, maybe vs nofit), accuracy theo ngư
 ## 📝 Lưu Ý Triển Khai Thực Tế
 
 1. **Chi phí API OpenAI**: Mỗi CV gửi lên sẽ thực hiện 2 lượt gọi mô hình (1 lượt để trích xuất thông tin có cấu trúc, 1 lượt để đối chiếu & đánh giá). Sử dụng các model nhỏ như `gpt-4o-mini` giúp tối ưu chi phí cho lượng hồ sơ lớn.
-2. **File ảnh & OCR**: `parser.py` đọc text trực tiếp từ PDF/DOCX/TXT/MD. Với file ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`), hệ thống tự động gọi OpenAI Vision (`ocr.py`, tối đa 15MB) để trích xuất chữ; bạn có thể tắt tính năng này bằng `ENABLE_OCR=false`. Lưu ý: `ocr.py` hiện chỉ hỗ trợ trực tiếp định dạng ảnh (`image/*`), chưa hỗ trợ trực tiếp file PDF quét dạng ảnh.
+2. **File ảnh & PDF scan (OCR)**: `parser.py` đọc text trực tiếp từ PDF/DOCX/TXT/MD. Với file ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`, tối đa 15MB) hoặc **file PDF scan không có lớp text**, `ocr.py` tự động render từng trang PDF sang ảnh PNG ngay trong RAM bằng `pypdfium2` (~144 DPI, kẹp cạnh dài tối đa `2048px`, giới hạn mặc định `OCR_MAX_PDF_PAGES=10` trang, không cần cài thêm Poppler/Tesseract trên hệ điều hành) rồi gọi OpenAI Vision để trích xuất chữ; bạn có thể tắt tính năng này bằng `ENABLE_OCR=false`.
 3. **Bảo mật, Phân quyền & Ghi đồng thời trên PostgreSQL**: Hệ thống tích hợp xác thực JWT + cookie `HttpOnly` chống CSRF, giới hạn tốc độ đăng nhập/đăng ký, phân quyền 3 vai trò (`admin`, `recruiter`, `viewer`) và quyền sở hữu trên từng Job/CV. Dữ liệu lưu trên PostgreSQL 16 với Connection Pool (`psycopg_pool`), khóa mức dòng `SELECT ... FOR UPDATE` chống race-condition cho mã OTP 2FA và quản trị viên cuối cùng, cùng truy vấn Batch JSONB không bị N+1 query.
 4. **Hàng đợi upload (Queue)**: CV được lưu tạm vào bảng PostgreSQL `upload_jobs` (cột `content`, xóa ngay khi xử lý xong) và xử lý bởi worker nền trong chính tiến trình backend, nên không cần Redis/Celery và không còn timeout HTTP khi nộp nhiều CV. Mỗi file thử lại tối đa `UPLOAD_MAX_ATTEMPTS` lần với lỗi tạm thời; lỗi do nội dung file (sai định dạng, OCR rỗng…) thất bại ngay. Việc `processing` bị treo (backend chết giữa chừng) tự quay lại hàng đợi sau `UPLOAD_STALE_SECONDS`. Khi cần mở rộng ngang hoặc hàng chục nghìn CV/ngày, có thể chuyển sang Celery/Redis; giao diện hàng đợi (`enqueue/claim/process_one`) được tách riêng trong `app/job/queue.py` để thay thế dễ dàng.
 5. **Tương thích ngược API upload**: client cũ đọc `candidates`/`errors` ngay trong phản hồi sẽ không còn nhận kết quả ngay ở chế độ `async` (mặc định); hãy polling `GET /api/jobs/{id}/uploads` hoặc đặt `UPLOAD_MODE=inline`.

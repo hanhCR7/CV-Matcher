@@ -277,6 +277,34 @@ def list_candidates(job_id: str, owner_id: str | None = None) -> list[CandidateO
     return [_row_to_candidate(r) for r in rows]
 
 
+def list_candidates_by_managed_jobs(*, owner_id: str | None = None) -> dict[str, list[CandidateOut]]:
+    """Lấy toàn bộ ứng viên gom theo `job_id` bằng 1 truy vấn SQL duy nhất (khử N+1 trên Dashboard `/jobs`).
+
+    - `owner_id=None` (admin): trả ứng viên của mọi vị trí.
+    - `owner_id=<user_id>` (recruiter): chỉ trả ứng viên thuộc các vị trí do chính user đó tạo.
+    """
+    with get_conn() as conn:
+        if owner_id is None:
+            rows = conn.execute(
+                """SELECT c.* FROM candidates c
+                   ORDER BY c.job_id, (c.match_json->>'final_score')::double precision DESC, c.created_at DESC"""
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT c.* FROM candidates c
+                   JOIN jobs j ON j.id = c.job_id
+                   WHERE j.owner_id = %s
+                   ORDER BY c.job_id, (c.match_json->>'final_score')::double precision DESC, c.created_at DESC""",
+                (owner_id,),
+            ).fetchall()
+
+    grouped: dict[str, list[CandidateOut]] = {}
+    for r in rows:
+        cand = _row_to_candidate(r)
+        grouped.setdefault(cand.job_id, []).append(cand)
+    return grouped
+
+
 def get_candidate(candidate_id: str) -> CandidateOut | None:
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM candidates WHERE id = %s", (candidate_id,)).fetchone()

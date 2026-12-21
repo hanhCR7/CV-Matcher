@@ -178,3 +178,26 @@ def test_scanned_pdf_without_gemini_configured_raises_ocr_error():
 def test_unsupported_error_lists_image_formats():
     with pytest.raises(parser.UnsupportedFileType, match=r"\.png"):
         parser.extract_text("cv.exe", b"x")
+
+
+def test_scanned_pdf_end_to_end_renders_png_and_extracts_via_vision(monkeypatch):
+    """Kiểm chứng trọn luồng thật từ `parser.extract_text` -> `pdfplumber` (0 text) -> `pypdfium2` PNG -> Vision."""
+    from types import SimpleNamespace
+    from app.document import extractor
+
+    seen_urls = []
+
+    def fake_create(**kwargs):
+        seen_urls.append(kwargs["messages"][1]["content"][0]["image_url"]["url"])
+        choice = SimpleNamespace(message=SimpleNamespace(content="Họ tên: Trần Thị B\nKỹ năng: Python, PostgreSQL"))
+        return SimpleNamespace(choices=[choice])
+
+    fake_openai = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+    monkeypatch.setattr(extractor, "get_client", lambda: fake_openai)
+    monkeypatch.setattr(extractor, "MODEL", "gpt-4o-mini")
+    monkeypatch.delenv("ENABLE_OCR", raising=False)
+
+    extracted = parser.extract_text("cv_scan.pdf", _make_pdf(None))
+    assert "Trần Thị B" in extracted
+    assert len(seen_urls) == 1
+    assert seen_urls[0].startswith("data:image/png;base64,")

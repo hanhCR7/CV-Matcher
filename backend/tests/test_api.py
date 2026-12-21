@@ -99,6 +99,15 @@ def test_upload_job_rejects_unsupported_extension(client):
     assert resp.status_code == 400
 
 
+def test_upload_job_rejects_empty_and_oversized_file(client, monkeypatch):
+    empty_resp = client.post("/api/jobs/upload", files={"file": ("jd.txt", b"", "text/plain")})
+    assert empty_resp.status_code == 400
+
+    monkeypatch.setenv("UPLOAD_MAX_BYTES", "5")
+    big_resp = client.post("/api/jobs/upload", files={"file": ("jd.txt", b"123456", "text/plain")})
+    assert big_resp.status_code == 413
+
+
 def test_list_and_get_job(client):
     created = _create_job(client)
     assert [j["id"] for j in client.get("/api/jobs").json()] == [created["id"]]
@@ -226,3 +235,52 @@ def test_upload_handlers_are_sync_so_they_run_in_the_threadpool():
 
     assert not inspect.iscoroutinefunction(candidate_routes.upload_candidates)
     assert not inspect.iscoroutinefunction(job_routes.create_job_from_file)
+
+
+def test_candidates_by_job_groups_only_managed_jobs_and_blocks_viewer(client):
+    from dataclasses import replace
+    from app.core.permissions import get_current_user
+    from app.main import app
+    from .conftest import TEST_ADMIN
+
+    hr1 = replace(TEST_ADMIN, id="hr-1", email="hr1@example.com", role="recruiter")
+    hr2 = replace(TEST_ADMIN, id="hr-2", email="hr2@example.com", role="recruiter")
+    viewer = replace(TEST_ADMIN, id="viewer-1", email="v1@example.com", role="viewer")
+
+    app.dependency_overrides[get_current_user] = lambda: hr1
+    job1 = _create_job(client, title="Job HR1")
+    client.post(f"/api/jobs/{job1['id']}/candidates", files=_files(("a.txt", "aaa"), ("b.txt", "b")))
+
+    app.dependency_overrides[get_current_user] = lambda: hr2
+    job2 = _create_job(client, title="Job HR2")
+    client.post(f"/api/jobs/{job2['id']}/candidates", files=_files(("c.txt", "cc")))
+
+    # HR1 chỉ nhận ứng viên của Job HR1 (đã xếp hạng giảm dần theo final_score)
+    app.dependency_overrides[get_current_user] = lambda: hr1
+    hr1_map = client.get("/api/candidates/by-job").json()
+    assert list(hr1_map.keys()) == [job1["id"]]
+    assert [c["parsed"]["full_name"] for c in hr1_map[job1["id"]]] == ["aaa", "b"]
+
+    # Admin thấy toàn bộ các vị trí có ứng viên
+    app.dependency_overrides[get_current_user] = lambda: TEST_ADMIN
+    admin_map = client.get("/api/candidates/by-job").json()
+    assert set(admin_map.keys()) == {job1["id"], job2["id"]}
+
+    # Ứng viên (viewer) không được gọi endpoint tổng hợp nội bộ của HR
+    app.dependency_overrides[get_current_user] = lambda: viewer
+    assert client.get("/api/candidates/by-job").status_code == 403
+
+
+def test_cors_preflight_allows_credentials_and_csrf_header(client):
+    resp = client.options(
+        "/api/jobs",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-credentials") == "true"
+    allowed_headers = (resp.headers.get("access-control-allow-headers") or "").lower()
+    assert "x-csrf-token" in allowed_headers

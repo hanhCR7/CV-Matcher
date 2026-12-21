@@ -22,6 +22,7 @@ from ..core.permissions import (
     ensure_can_modify_candidate,
     ensure_can_modify_job,
     get_current_user,
+    require_writer,
 )
 from ..job import queue as upload_queue, storage
 
@@ -58,12 +59,15 @@ def upload_candidates(
         response.status_code = 202
         return UploadResponse(uploads=uploads)
 
-    # Chế độ inline: xử lý tuần tự ngay trong request.
+    # Chế độ inline: xử lý tuần tự ngay trong request (thử đủ số lần tối đa để không bỏ sót bản ghi queued/BYTEA).
     candidates = []
     errors: list[UploadError] = []
     for i, up in enumerate(uploads):
-        if up.status == upload_queue.QUEUED:
-            up = upload_queue.process_one(up.id) or up
+        while up.status == upload_queue.QUEUED:
+            processed = upload_queue.process_one(up.id)
+            if processed is None:
+                break
+            up = processed
             uploads[i] = up
         cand = storage.get_candidate(up.candidate_id) if up.candidate_id else None
         if cand is not None:
@@ -99,6 +103,14 @@ def get_upload_status(upload_id: str, user: user_store.User = Depends(get_curren
     if owner_id != user.id and (job is None or not can_modify_job(user, job)):
         raise HTTPException(404, "Không tìm thấy tác vụ upload.")
     return upload
+
+
+@router.get("/api/candidates/by-job", response_model=dict[str, list[CandidateOut]])
+def get_managed_candidates_by_job(user: user_store.User = Depends(require_writer)):
+    """Trả về danh sách ứng viên gom theo `job_id` cho các vị trí người dùng quản lý (1 query cho Dashboard)."""
+    if user.role == "admin":
+        return storage.list_candidates_by_managed_jobs(owner_id=None)
+    return storage.list_candidates_by_managed_jobs(owner_id=user.id)
 
 
 @router.get("/api/jobs/{job_id}/candidates", response_model=list[CandidateOut])

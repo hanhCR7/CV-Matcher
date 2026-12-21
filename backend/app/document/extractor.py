@@ -16,8 +16,20 @@ from ..core.models import ParsedCV, ParsedJob
 from ..matching import safety
 
 _client: OpenAI | None = None
-MODEL = os.environ.get("OPENAI_MODEL")
+_UNSET = object()
+MODEL: str | None | object = _UNSET
 logger = logging.getLogger("cv-jd-matcher")
+
+
+def get_model() -> str:
+    """Đọc tên model OpenAI động từ biến môi trường (vẫn tôn trọng `extractor.MODEL` khi test monkeypatch)."""
+    raw = os.environ.get("OPENAI_MODEL", "") if MODEL is _UNSET else (MODEL or "")
+    model = str(raw).strip()
+    if not model:
+        raise RuntimeError(
+            "Thiếu OPENAI_MODEL. Hãy đặt biến môi trường này trước khi chạy server."
+        )
+    return model
 
 
 def get_client() -> OpenAI:
@@ -88,13 +100,10 @@ def repair_json(s: str) -> str:
 
 def _call_json(system_prompt: str, user_content: str, max_completion_tokens: int = 2000) -> dict:
     """Call OpenAI and parse a JSON object out of its reply."""
-    if not MODEL:
-        raise RuntimeError(
-            "Thiếu OPENAI_MODEL. Hãy đặt biến môi trường này trước khi chạy server."
-        )
+    model = get_model()
     client = get_client()
     resp = client.chat.completions.create(
-        model=MODEL,
+        model=model,
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_content}

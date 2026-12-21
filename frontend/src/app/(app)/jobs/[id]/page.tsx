@@ -36,8 +36,8 @@ import {
 import { CvUpload, JobDetailSkeleton, JobHeader } from "@/components/jobs/JobHeader";
 
 type SortKey = "score_desc" | "score_asc" | "exp_desc" | "newest";
-type RatingFilter = "all" | Exclude<Rating, "unknown">;
-type StatusFilter = "all" | CandidateStatus;
+type RatingFilter = "all" | "fit_group" | Exclude<Rating, "unknown">;
+type StatusFilter = "all" | "pipeline_active" | CandidateStatus;
 
 function normalizeSkill(s: string): string {
   return s.trim().toLowerCase();
@@ -317,8 +317,19 @@ function CandidateSection({
     const q = query.trim().toLowerCase();
     const lensNorm = lensSkill ? normalizeSkill(lensSkill) : null;
     const list = effectiveCandidates.filter((c) => {
-      if (rating !== "all" && ratingOf(c) !== rating) return false;
-      if (statusFilter !== "all" && (c.status ?? "new") !== statusFilter) return false;
+      const cRating = ratingOf(c);
+      if (rating === "fit_group") {
+        if (cRating !== "very_good" && cRating !== "good") return false;
+      } else if (rating !== "all" && cRating !== rating) {
+        return false;
+      }
+
+      const cStatus = c.status ?? "new";
+      if (statusFilter === "pipeline_active") {
+        if (cStatus !== "shortlisted" && cStatus !== "interview" && cStatus !== "hired") return false;
+      } else if (statusFilter !== "all" && cStatus !== statusFilter) {
+        return false;
+      }
       if (lensNorm) {
         if (lensMode === "missing" && !candidateIsMissingSkill(c, lensNorm)) return false;
         if (lensMode === "matched" && !candidateHasMatchedSkill(c, lensNorm)) return false;
@@ -598,15 +609,28 @@ function CandidateSection({
                 label="Phù hợp / Rất tốt"
                 value={stats.good}
                 tone="text-positive"
-                active={rating === "good" || rating === "very_good"}
-                onClick={() => setRating((r) => (r === "good" ? "all" : "good"))}
+                active={rating === "fit_group" || rating === "good" || rating === "very_good"}
+                onClick={() =>
+                  setRating((r) => (r === "fit_group" || r === "good" || r === "very_good" ? "all" : "fit_group"))
+                }
               />
               <LedgerStat
                 label="Shortlist & PV"
                 value={stats.shortlisted}
                 tone="text-accent"
-                active={statusFilter === "shortlisted" || statusFilter === "interview"}
-                onClick={() => setStatusFilter((s) => (s === "shortlisted" ? "all" : "shortlisted"))}
+                active={
+                  statusFilter === "pipeline_active" ||
+                  statusFilter === "shortlisted" ||
+                  statusFilter === "interview" ||
+                  statusFilter === "hired"
+                }
+                onClick={() =>
+                  setStatusFilter((s) =>
+                    s === "pipeline_active" || s === "shortlisted" || s === "interview" || s === "hired"
+                      ? "all"
+                      : "pipeline_active",
+                  )
+                }
               />
               <LedgerStat
                 label="Cần cân nhắc"
@@ -660,6 +684,7 @@ function CandidateSection({
                       aria-label="Lọc trạng thái quy trình"
                     >
                       <option value="all">Mọi trạng thái</option>
+                      <option value="pipeline_active">Shortlist / PV / Đạt</option>
                       {CANDIDATE_STATUS_ORDER.map((st) => (
                         <option key={st} value={st}>
                           {CANDIDATE_STATUS_LABEL[st]}
@@ -674,6 +699,7 @@ function CandidateSection({
                     aria-label="Lọc mức độ phù hợp"
                   >
                     <option value="all">Mọi mức độ</option>
+                    <option value="fit_group">Phù hợp & Rất phù hợp</option>
                     <option value="very_good">Rất phù hợp</option>
                     <option value="good">Phù hợp</option>
                     <option value="consider">Cân nhắc</option>

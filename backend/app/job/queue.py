@@ -18,6 +18,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
+from psycopg import errors as pg_errors
 from pydantic import ValidationError
 
 from ..core import db
@@ -30,8 +31,8 @@ logger = logging.getLogger("cv-jd-matcher")
 
 QUEUED, PROCESSING, DONE, FAILED = "queued", "processing", "done", "failed"
 
-# Lỗi do chính file/nội dung (thử lại cũng vô ích) -> thất bại ngay, không retry.
-_PERMANENT_ERRORS = (parser.UnsupportedFileType, ValueError, ValidationError)
+# Lỗi do chính file/nội dung hoặc vị trí đã bị xóa (thử lại cũng vô ích) -> thất bại ngay, không retry.
+_PERMANENT_ERRORS = (parser.UnsupportedFileType, ValueError, ValidationError, pg_errors.ForeignKeyViolation)
 
 _stop = threading.Event()
 _wake = threading.Event()
@@ -142,7 +143,7 @@ def claim(upload_id: str | None = None) -> dict[str, Any] | None:
         ).fetchone()
 
 
-def _finish(upload_id: str, status: str, error: str = "", candidate_id: str | None = None) -> UploadJobOut:
+def _finish(upload_id: str, status: str, error: str = "", candidate_id: str | None = None) -> UploadJobOut | None:
     with db.get_conn() as conn:
         row = conn.execute(
             f"""UPDATE upload_jobs SET status = %s, error = %s, candidate_id = %s, content = NULL,
@@ -150,8 +151,7 @@ def _finish(upload_id: str, status: str, error: str = "", candidate_id: str | No
                 WHERE id = %s RETURNING {_PUBLIC_COLS}""",
             (status, error, candidate_id, upload_id),
         ).fetchone()
-    assert row is not None
-    return _row_to_upload(row)
+    return _row_to_upload(row) if row else None
 
 
 def _requeue(upload_id: str, error: str) -> None:
@@ -206,8 +206,8 @@ def process_cv(job_id: str, filename: str, content: bytes, owner_id: str | None)
     return storage.add_candidate(job_id, filename, parsed_cv, match_result, owner_id=owner_id)
 
 
-def process_claimed(row: Mapping[str, Any]) -> UploadJobOut:
-    """Xử lý 1 file đã claim; cập nhật trạng thái done / retry / failed."""
+def process_claimed(row: Mapping[str, Any]) -> UploadJobOut | None:
+    """Xử lý 1 file đã claim; cập nhật trạng thái done / retry / failed (trả None nếu vị trí đã bị xóa)."""
     upload_id = row["id"]
     name = row["filename"]
     try:
@@ -218,7 +218,8 @@ def process_claimed(row: Mapping[str, Any]) -> UploadJobOut:
         if not permanent and row["attempts"] < max_attempts():
             logger.warning("Upload %s (%s) lỗi tạm thời, sẽ thử lại: %s", upload_id, name, message)
             _requeue(upload_id, message)
-            return get_upload(upload_id)[0]  # type: ignore[index]
+            found = get_upload(upload_id)
+            return found[0] if found else None
         logger.exception("Failed to process %s", name)
         return _finish(upload_id, FAILED, message)
     return _finish(upload_id, DONE, candidate_id=cand.id)

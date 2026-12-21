@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ApiError } from "@/lib/api";
 import { CV_ACCEPT, errorMessage, formatDate, listCandidates, listUploads, uploadCandidates } from "@/lib/jobs";
 import type { Candidate, Job, UploadError, UploadJob } from "@/lib/types";
 import { Alert, Button, Skeleton, Spinner } from "@/components/ui";
@@ -214,10 +215,23 @@ export function CvUpload({
     if (initialDone >= initial.length) return ordered;
 
     const deadline = Date.now() + 15 * 60 * 1000;
+    let consecutiveErrors = 0;
     while (mounted.current && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       if (!mounted.current) break;
-      const fetched = await listUploads(jobId);
+      let fetched: UploadJob[];
+      try {
+        fetched = await listUploads(jobId);
+        consecutiveErrors = 0;
+      } catch (err) {
+        consecutiveErrors += 1;
+        const fatalStatus =
+          err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404);
+        if (fatalStatus || consecutiveErrors >= 5) {
+          throw err;
+        }
+        continue;
+      }
       const byId = new Map(fetched.map((u) => [u.id, u]));
       ordered = initial.map((u) => byId.get(u.id) ?? u);
       const finished = countFinished(ordered);
@@ -287,7 +301,7 @@ export function CvUpload({
             ? "Tải lên hàng loạt CV ứng viên để chấm điểm & đối chiếu kỹ năng"
             : "Nộp CV ứng tuyển & nhận đánh giá mức độ phù hợp"
         }
-        hint="Kéo thả hoặc chọn nhiều file PDF, DOCX, TXT, Markdown hoặc ảnh chụp CV (PNG, JPG, WEBP — tự động nhận dạng OCR)."
+        hint="Kéo thả hoặc chọn nhiều file PDF (kể cả PDF scan), DOCX, TXT, Markdown hoặc ảnh chụp CV (PNG, JPG, WEBP — tự động nhận dạng OCR)."
         buttonLabel={recruiterMode ? "Chọn tệp CV" : "Chọn CV của bạn"}
         onFiles={upload}
         onRejected={(names) => setError(`Đã bỏ qua định dạng chưa hỗ trợ: ${names.join(", ")}`)}
