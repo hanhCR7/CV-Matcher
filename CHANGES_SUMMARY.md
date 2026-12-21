@@ -1,5 +1,14 @@
 # Tổng Hợp Thay Đổi Dự Án (`CHANGES_SUMMARY.md`)
 
+## Phiên cập nhật: 2026-12-21 (Bổ sung OCR đa trang cho file PDF scan bằng `pypdfium2` ngay trong RAM & cố định đường dẫn thực thi `Makefile`)
+
+- **File thay đổi:** `Makefile`, `README.md`, `ANALYSIS.md`, `backend/.env.example`, `backend/requirements.txt`, `backend/app/document/ocr.py`, `backend/tests/test_ocr.py`, `backend/tests/test_parser.py`, `frontend/src/components/jobs/JobHeader.tsx`, `frontend/src/app/(app)/jobs/new/page.tsx`
+- **Nội dung sửa:** Mở rộng `ocr.transcribe()` hỗ trợ trực tiếp `application/pdf` cho các file CV/JD dạng PDF scan không có lớp text thông qua hàm `ocr.render_pdf_to_png_pages()` dùng `pypdfium2` + `Pillow` render từng trang sang ảnh PNG ngay trong RAM (~144 DPI `scale=2.0`, tự động kẹp cạnh dài tối đa `2048px` chống tràn bộ nhớ, giải phóng tài nguyên C native `bitmap.close()`/`page.close()`/`doc.close()` bằng `try/finally`, giới hạn số trang qua `OCR_MAX_PDF_PAGES` mặc định 10 trang) rồi ghép văn bản từng trang qua OpenAI Vision; khai báo tường minh `pypdfium2>=4.18.0` và `Pillow>=10.0` trong `backend/requirements.txt`; đổi `PIP`, `UVICORN`, `ALEMBIC`, `PYTEST` trong `Makefile` sang `$(PYTHON) -m ...` để hoạt động bền vững khi hệ điều hành đổi điểm mount ổ đĩa; bổ sung 5 bài test mới trong `test_ocr.py` & `test_parser.py` và đồng bộ tài liệu/gợi ý giao diện.
+- **Lý do:** Giải quyết dứt điểm hạn chế không đọc được CV/JD dạng PDF quét ảnh mà không cần cài thêm phần mềm hệ thống ngoài (như Poppler hay Tesseract) vào máy chủ hay Docker image.
+- **Lưu ý / Rủi ro:** Các file PDF có sẵn lớp text vẫn đi qua `pdfplumber` tốc độ cao (0 tốn token OCR); với PDF scan nhiều trang, mỗi trang gọi 1 lượt Vision (`max_completion_tokens=4096`) để không bị cắt cụt văn bản ở các CV dày chữ, giới hạn an toàn ở 10 trang/file (tùy chỉnh qua `OCR_MAX_PDF_PAGES`).
+
+---
+
 ## Phiên cập nhật: 2026-12-20 (Rà soát toàn diện & khắc phục lỗi lọc nhóm, hàng đợi inline, khử N+1 Dashboard, gia cố bảo mật/tài liệu)
 
 - **File thay đổi:** `.gitignore`, `backend/.dockerignore`, `backend/requirements-dev.txt`, `backend/app/main.py`, `backend/app/core/models.py`, `backend/app/api/job_routes.py`, `backend/app/api/candidate_routes.py`, `backend/app/job/storage.py`, `backend/app/job/queue.py`, `backend/app/document/extractor.py`, `backend/app/document/ocr.py`, `backend/app/document/parser.py`, `backend/app/matching/embeddings.py`, `backend/app/matching/matcher.py`, `backend/tests/test_api.py`, `backend/tests/test_extractor.py`, `backend/tests/test_upload_queue.py`, `frontend/src/lib/types.ts`, `frontend/src/lib/jobs.ts`, `frontend/src/components/jobs/JobHeader.tsx`, `frontend/src/app/(app)/jobs/page.tsx`, `frontend/src/app/(app)/jobs/[id]/page.tsx`, `frontend/src/app/(app)/jobs/new/page.tsx`, `frontend/src/app/admin/page.tsx`, `README.md`, `ANALYSIS.md`

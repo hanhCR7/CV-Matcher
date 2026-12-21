@@ -120,7 +120,7 @@ export default function NewJobPage() {
                 accept={JD_ACCEPT}
                 disabled={busy}
                 title="Kéo & thả file JD vào đây"
-                hint="Hỗ trợ PDF, DOCX, TXT, Markdown hoặc ảnh chụp JD (PNG, JPG, WEBP — tự động nhận dạng OCR). Tên vị trí và các tiêu chí sẽ được trích xuất tự động."
+                hint="Hỗ trợ PDF (kể cả PDF scan), DOCX, TXT, Markdown hoặc ảnh chụp JD (PNG, JPG, WEBP — tự động nhận dạng OCR). Tên vị trí và các tiêu chí sẽ được trích xuất tự động."
                 buttonLabel="Chọn file JD"
                 onFiles={(f) => {
                   setFile(f[0]);

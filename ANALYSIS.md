@@ -167,7 +167,7 @@ Local Model▼       OpenAI API ▼     Email     ▼
 | `api/` (`auth_routes.py`, `admin_routes.py`, `job_routes.py`, `candidate_routes.py`) | Tầng HTTP Routes cho xác thực, quản trị người dùng & nhật ký, quản lý JD & trọng số, tải CV & pipeline ứng viên. Handler upload dùng `def` đồng bộ để chạy trong threadpool. |
 | `auth/` (`security.py`, `otp_store.py`, `user_store.py`) | Băm `scrypt`, JWT + `token_version`, cookie phiên & CSRF, `LoginThrottle`, mã OTP 2FA (`FOR UPDATE`) và quản lý tài khoản người dùng (`FOR UPDATE` bảo vệ LastAdmin). |
 | `core/` (`db.py`, `permissions.py`, `audit.py`, `mailer.py`, `models.py`) | PostgreSQL 16 Connection Pool (`psycopg_pool`), dependency RBAC & quyền sở hữu Job/CV, Audit Log, gửi email (Resend HTTPS / SMTP) và Pydantic Schemas toàn hệ thống. |
-| `document/` (`parser.py`, `ocr.py`, `extractor.py`) | Đọc tệp PDF/DOCX/TXT/MD (`pdfplumber`, `python-docx`), OCR ảnh qua OpenAI Vision và bóc tách JSON có cấu trúc (`ParsedJob`, `ParsedCV`) kèm `repair_json`. |
+| `document/` (`parser.py`, `ocr.py`, `extractor.py`) | Đọc tệp PDF/DOCX/TXT/MD (`pdfplumber`, `python-docx`), render PDF scan không lớp text sang PNG ngay trong RAM (`pypdfium2` + `Pillow`), OCR qua OpenAI Vision và bóc tách JSON có cấu trúc (`ParsedJob`, `ParsedCV`) kèm `repair_json`. |
 | `matching/` (`embeddings.py`, `matcher.py`, `safety.py`) | Mô hình Sentence-BERT đa ngôn ngữ nạp lười có khóa `threading.Lock`, thuật toán chấm điểm lai (Hybrid) tính lại tức thì theo trọng số vị trí, chống Prompt Injection (`<untrusted_document>`) và cảnh báo lệch điểm Embedding ↔ LLM. |
 | `candidate/` (`interview.py`, `exporter.py`) | Sinh bộ câu hỏi phỏng vấn cá nhân hóa bằng OpenAI và xuất bảng xếp hạng ứng viên ra CSV chuẩn UTF-8 BOM chống Formula Injection. |
 | `job/` (`storage.py`, `queue.py`) | Truy vấn PostgreSQL `JSONB` & Batch Update không N+1 (`jobs`, `candidates`, `list_candidates_by_managed_jobs`), hàng đợi xử lý CV bất đồng bộ (`upload_jobs` với `FOR UPDATE SKIP LOCKED`, retry, khôi phục việc treo) và quản lý schema qua Alembic (`backend/migrations/`). |
@@ -416,8 +416,8 @@ Trạng thái mô hình có thể kiểm tra qua `GET /api/health` (`embedding_m
 | Vấn đề hiện tại | Ảnh hưởng | Đề xuất nâng cấp |
 | :--- | :--- | :--- |
 | **Chưa tìm kiếm ứng viên chéo** | Khó tái sử dụng ứng viên của Job này cho Job khác. | Bật extension **`pgvector`** ngay trên PostgreSQL 16 sẵn có để lưu vector toàn bộ CV và tìm kiếm ngữ nghĩa xuyên suốt các vị trí. |
-| **PDF scan (không có lớp text) chưa đọc được** | `parser.py` có gọi OCR cho PDF không có text, nhưng `ocr.py` chỉ nhận `image/*` nên PDF scan bị báo lỗi. | Chuyển trang PDF sang ảnh (`pdf2image` / `PyMuPDF`) rồi OCR từng trang, hoặc dùng **Tesseract OCR** cục bộ. |
 | **Bộ giới hạn tần suất lưu trong bộ nhớ** | `LoginThrottle` reset khi khởi động lại và không chia sẻ giữa nhiều worker/instance. | Lưu bộ đếm vào Redis hoặc bảng PostgreSQL khi chạy nhiều worker. |
+| ~~PDF scan (không có lớp text) chưa đọc được~~ **(đã xử lý)** | — | Render từng trang PDF scan sang PNG trong RAM bằng `pypdfium2` (~144 DPI, tối đa `OCR_MAX_PDF_PAGES=10` trang, kẹp cạnh dài `2048px`) rồi chuyển qua OpenAI Vision OCR. |
 | ~~Xử lý đồng bộ (Synchronous loop)~~ **(đã xử lý)** | — | Hàng đợi bất đồng bộ trên PostgreSQL (`upload_jobs`, HTTP 202 + worker `FOR UPDATE SKIP LOCKED`, retry lỗi tạm thời, tự khôi phục việc treo, polling tiến độ từng file). |
 | ~~Prompt injection từ nội dung CV~~ **(đã xử lý)** | — | Bọc `<untrusted_document>`, lọc ký tự tàng hình, quét heuristic EN/VI và cảnh báo lệch điểm Embedding ↔ LLM (`safety.py`). |
 | ~~Lưu trữ SQLite dạng tệp~~ **(đã xử lý)** | — | Chuyển toàn bộ sang **PostgreSQL 16** (`psycopg` v3 + Connection Pool + Alembic migration). |

@@ -2,10 +2,10 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 PYTHON := ./backend/venv/bin/python
-PIP := ./backend/venv/bin/pip
-UVICORN := ./backend/venv/bin/uvicorn
-ALEMBIC := ./backend/venv/bin/alembic
-PYTEST := ./backend/venv/bin/pytest
+PIP := $(PYTHON) -m pip
+UVICORN := $(PYTHON) -m uvicorn
+ALEMBIC := $(PYTHON) -m alembic
+PYTEST := $(PYTHON) -m pytest
 
 PG_USER ?= cvmatcher
 PG_DB ?= cv_matcher
@@ -94,7 +94,7 @@ db-backup:
 	echo "-> Đã sao lưu PostgreSQL vào $$FILE"
 
 backend: db-up migrate
-	cd backend && ./venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port $(BACKEND_PORT)
+	cd backend && ./venv/bin/python -m uvicorn app.main:app --reload --host 0.0.0.0 --port $(BACKEND_PORT)
 
 frontend:
 	cd frontend && npm run dev -- -p $(FRONTEND_PORT)
@@ -103,7 +103,7 @@ dev: db-up migrate
 	@echo "-> Khởi chạy đồng thời Backend (http://localhost:$(BACKEND_PORT)) và Frontend (http://localhost:$(FRONTEND_PORT))..."
 	@echo "-> Nhấn Ctrl+C để dừng cả hai."
 	@trap 'kill 0' INT TERM; \
-	(cd backend && ./venv/bin/uvicorn app.main:app --reload --host 0.0.0.0 --port $(BACKEND_PORT)) & \
+	(cd backend && ./venv/bin/python -m uvicorn app.main:app --reload --host 0.0.0.0 --port $(BACKEND_PORT)) & \
 	(cd frontend && npm run dev -- -p $(FRONTEND_PORT)) & \
 	wait
 

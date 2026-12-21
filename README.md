@@ -8,7 +8,7 @@ Dự án sử dụng cơ chế **Chấm điểm Hybrid (Lai)** kết hợp giữ
 
 ## ✨ Các Tính Năng Nổi Bật
 
-- 📂 **Hỗ trợ đa định dạng**: Trích xuất nội dung văn bản từ các file CV/JD dạng `.pdf`, `.docx`, `.txt`, `.md` (bao gồm cả việc đọc bảng biểu trong file Word). File ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`) được đọc tự động bằng OCR qua OpenAI Vision.
+- 📂 **Hỗ trợ đa định dạng**: Trích xuất nội dung văn bản từ các file CV/JD dạng `.pdf`, `.docx`, `.txt`, `.md` (bao gồm cả việc đọc bảng biểu trong file Word). File ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`) và **PDF scan không có lớp text** (tự render từng trang ra PNG ngay trong RAM bằng `pypdfium2`) được đọc tự động bằng OCR qua OpenAI Vision.
 - 🧠 **Trích xuất dữ liệu có cấu trúc (Structured Extraction)**: Sử dụng OpenAI định dạng cấu trúc JSON chuẩn cho thông tin CV (Họ tên, Liên hệ, Kỹ năng, Học vấn, Kinh nghiệm làm việc chi tiết) và JD (Yêu cầu kỹ năng, Học vấn, Kinh nghiệm, Trách nhiệm).
 - 🎯 **Chấm điểm kết hợp Hybrid Matcher (Tùy chỉnh trọng số theo vị trí)**:
   - **Embedding Score (mặc định 40% trọng số)**: Sử dụng mô hình Vector Embedding đa ngôn ngữ chạy cục bộ (local) để tính độ tương đồng ngữ nghĩa của kỹ năng và profile tổng thể (ví dụ: nhận biết được `"ReactJS"` tương tự `"React"` hoặc `"Vue.js"` tương tự `"Vue"`).
@@ -73,7 +73,7 @@ cv-jd-matcher/
 │   │   │   └── models.py           # Định nghĩa các Schema dữ liệu Pydantic toàn hệ thống
 │   │   ├── document/        # Đọc tệp CV/JD, OCR ảnh & Trích xuất cấu trúc JSON
 │   │   │   ├── parser.py           # Trích xuất text từ tệp PDF/DOCX/TXT/MD
-│   │   │   ├── ocr.py              # OCR bằng OpenAI Vision cho file ảnh
+│   │   │   ├── ocr.py              # OCR bằng OpenAI Vision cho file ảnh & PDF scan (pypdfium2 in-memory PNG)
 │   │   │   └── extractor.py        # Gọi OpenAI API bóc tách văn bản sang JSON có cấu trúc
 │   │   ├── job/             # Quản lý Vị trí tuyển dụng (JD) & Lưu trữ Pipeline ứng viên
 │   │   │   ├── storage.py          # Truy vấn PostgreSQL JSONB & Batch Update không N+1
@@ -170,8 +170,9 @@ DATABASE_URL=postgresql://cvmatcher:cvmatcher@localhost:5433/cv_matcher
 # DB_POOL_MIN_SIZE=2
 # DB_POOL_MAX_SIZE=10
 
-# Tùy chọn: Bật/tắt OCR cho file ảnh (Mặc định: true)
+# Tùy chọn: Bật/tắt OCR cho file ảnh & PDF scan (Mặc định: true; tối đa 10 trang/PDF scan)
 ENABLE_OCR=true
+# OCR_MAX_PDF_PAGES=10
 
 # Tùy chọn: Thời hạn token đăng nhập (phút, mặc định 480) và email admin đầu tiên
 # ACCESS_TOKEN_MINUTES=480
@@ -375,7 +376,7 @@ Báo cáo gồm Spearman, AUC (fit vs nofit, maybe vs nofit), accuracy theo ngư
 ## 📝 Lưu Ý Triển Khai Thực Tế
 
 1. **Chi phí API OpenAI**: Mỗi CV gửi lên sẽ thực hiện 2 lượt gọi mô hình (1 lượt để trích xuất thông tin có cấu trúc, 1 lượt để đối chiếu & đánh giá). Sử dụng các model nhỏ như `gpt-4o-mini` giúp tối ưu chi phí cho lượng hồ sơ lớn.
-2. **File ảnh & OCR**: `parser.py` đọc text trực tiếp từ PDF/DOCX/TXT/MD. Với file ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`), hệ thống tự động gọi OpenAI Vision (`ocr.py`, tối đa 15MB) để trích xuất chữ; bạn có thể tắt tính năng này bằng `ENABLE_OCR=false`. Lưu ý: `ocr.py` hiện chỉ hỗ trợ trực tiếp định dạng ảnh (`image/*`), chưa hỗ trợ trực tiếp file PDF quét dạng ảnh.
+2. **File ảnh & PDF scan (OCR)**: `parser.py` đọc text trực tiếp từ PDF/DOCX/TXT/MD. Với file ảnh (`.png`, `.jpg`, `.jpeg`, `.webp`, tối đa 15MB) hoặc **file PDF scan không có lớp text**, `ocr.py` tự động render từng trang PDF sang ảnh PNG ngay trong RAM bằng `pypdfium2` (~144 DPI, kẹp cạnh dài tối đa `2048px`, giới hạn mặc định `OCR_MAX_PDF_PAGES=10` trang, không cần cài thêm Poppler/Tesseract trên hệ điều hành) rồi gọi OpenAI Vision để trích xuất chữ; bạn có thể tắt tính năng này bằng `ENABLE_OCR=false`.
 3. **Bảo mật, Phân quyền & Ghi đồng thời trên PostgreSQL**: Hệ thống tích hợp xác thực JWT + cookie `HttpOnly` chống CSRF, giới hạn tốc độ đăng nhập/đăng ký, phân quyền 3 vai trò (`admin`, `recruiter`, `viewer`) và quyền sở hữu trên từng Job/CV. Dữ liệu lưu trên PostgreSQL 16 với Connection Pool (`psycopg_pool`), khóa mức dòng `SELECT ... FOR UPDATE` chống race-condition cho mã OTP 2FA và quản trị viên cuối cùng, cùng truy vấn Batch JSONB không bị N+1 query.
 4. **Hàng đợi upload (Queue)**: CV được lưu tạm vào bảng PostgreSQL `upload_jobs` (cột `content`, xóa ngay khi xử lý xong) và xử lý bởi worker nền trong chính tiến trình backend, nên không cần Redis/Celery và không còn timeout HTTP khi nộp nhiều CV. Mỗi file thử lại tối đa `UPLOAD_MAX_ATTEMPTS` lần với lỗi tạm thời; lỗi do nội dung file (sai định dạng, OCR rỗng…) thất bại ngay. Việc `processing` bị treo (backend chết giữa chừng) tự quay lại hàng đợi sau `UPLOAD_STALE_SECONDS`. Khi cần mở rộng ngang hoặc hàng chục nghìn CV/ngày, có thể chuyển sang Celery/Redis; giao diện hàng đợi (`enqueue/claim/process_one`) được tách riêng trong `app/job/queue.py` để thay thế dễ dàng.
 5. **Tương thích ngược API upload**: client cũ đọc `candidates`/`errors` ngay trong phản hồi sẽ không còn nhận kết quả ngay ở chế độ `async` (mặc định); hãy polling `GET /api/jobs/{id}/uploads` hoặc đặt `UPLOAD_MODE=inline`.

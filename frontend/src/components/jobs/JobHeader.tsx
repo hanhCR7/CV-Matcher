@@ -301,7 +301,7 @@ export function CvUpload({
             ? "Tải lên hàng loạt CV ứng viên để chấm điểm & đối chiếu kỹ năng"
             : "Nộp CV ứng tuyển & nhận đánh giá mức độ phù hợp"
         }
-        hint="Kéo thả hoặc chọn nhiều file PDF, DOCX, TXT, Markdown hoặc ảnh chụp CV (PNG, JPG, WEBP — tự động nhận dạng OCR)."
+        hint="Kéo thả hoặc chọn nhiều file PDF (kể cả PDF scan), DOCX, TXT, Markdown hoặc ảnh chụp CV (PNG, JPG, WEBP — tự động nhận dạng OCR)."
         buttonLabel={recruiterMode ? "Chọn tệp CV" : "Chọn CV của bạn"}
         onFiles={upload}
         onRejected={(names) => setError(`Đã bỏ qua định dạng chưa hỗ trợ: ${names.join(", ")}`)}
