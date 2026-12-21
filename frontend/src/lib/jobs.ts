@@ -29,6 +29,9 @@ export function createJobFromFile(file: File) {
 export const listCandidates = (jobId: string) =>
   api<Candidate[]>(`/jobs/${encodeURIComponent(jobId)}/candidates`);
 
+export const listManagedCandidatesByJob = () =>
+  api<Record<string, Candidate[]>>("/candidates/by-job");
+
 export function uploadCandidates(jobId: string, files: File[]) {
   const body = new FormData();
   for (const f of files) body.append("files", f);

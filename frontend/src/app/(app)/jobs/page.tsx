@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { canCreateJob, canModifyJob, useAuth } from "@/lib/auth";
-import { errorMessage, listCandidates, listJobs } from "@/lib/jobs";
+import { errorMessage, listJobs, listManagedCandidatesByJob } from "@/lib/jobs";
 import type { Candidate, CandidateStatus, Job } from "@/lib/types";
 import { Alert, Button, ButtonLink, SearchInput } from "@/components/ui";
 import { EmptyState } from "@/components/jobs/bits";
@@ -48,22 +48,19 @@ export default function JobsPage() {
         );
         if (managedWithCvs.length > 0) {
           setPulseLoading(true);
-          const pairs = await Promise.all(
-            managedWithCvs.map(async (j) => {
-              try {
-                const cands = await listCandidates(j.id);
-                return [j.id, computeJobPulse(j, cands)] as const;
-              } catch {
-                return null;
-              }
-            }),
-          );
-          const nextMap: Record<string, JobPulse> = {};
-          for (const item of pairs) {
-            if (item) nextMap[item[0]] = item[1];
+          try {
+            const grouped = await listManagedCandidatesByJob();
+            const nextMap: Record<string, JobPulse> = {};
+            for (const j of managedWithCvs) {
+              const cands = grouped[j.id];
+              if (cands) nextMap[j.id] = computeJobPulse(j, cands);
+            }
+            setPulseMap(nextMap);
+          } catch {
+            setPulseMap({});
+          } finally {
+            setPulseLoading(false);
           }
-          setPulseMap(nextMap);
-          setPulseLoading(false);
         } else {
           setPulseMap({});
         }

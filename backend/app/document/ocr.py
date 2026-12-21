@@ -41,10 +41,11 @@ def transcribe(content: bytes, mime_type: str) -> str:
         )
 
     b64_data = base64.b64encode(content).decode("utf-8")
+    model = extractor.get_model()
     client = extractor.get_client()
 
     resp = client.chat.completions.create(
-        model=extractor.MODEL,
+        model=model,
         messages=[
             {"role": "system", "content": OCR_SYSTEM_PROMPT},
             {

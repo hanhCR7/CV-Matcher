@@ -1,4 +1,4 @@
-// Kiểu dữ liệu khớp với backend/app/models.py
+// Kiểu dữ liệu khớp với backend/app/core/models.py
 
 export type Role = "admin" | "recruiter" | "viewer";
 

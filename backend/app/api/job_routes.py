@@ -18,7 +18,7 @@ from ..core.permissions import (
     require_writer,
 )
 from ..document import extractor, parser
-from ..job import storage
+from ..job import queue as upload_queue, storage
 
 logger = logging.getLogger("cv-jd-matcher")
 
@@ -43,7 +43,12 @@ def create_job(payload: CreateJobRequest, user: user_store.User = Depends(requir
 # handlers in a threadpool, so a slow upload doesn't stall every other request.
 @router.post("/api/jobs/upload", response_model=JobOut)
 def create_job_from_file(file: UploadFile = File(...), user: user_store.User = Depends(require_writer)):
-    content = file.file.read()
+    limit = upload_queue.max_bytes()
+    content = file.file.read(limit + 1)
+    if not content:
+        raise HTTPException(400, "File JD rỗng.")
+    if len(content) > limit:
+        raise HTTPException(413, f"File JD vượt quá giới hạn {limit // (1024 * 1024)}MB.")
     try:
         raw_text = parser.extract_text(file.filename, content)
     except (parser.UnsupportedFileType, ValueError) as exc:

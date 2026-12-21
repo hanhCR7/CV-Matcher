@@ -1,5 +1,18 @@
 # Tổng Hợp Thay Đổi Dự Án (`CHANGES_SUMMARY.md`)
 
+## Phiên cập nhật: 2026-12-20 (Rà soát toàn diện & khắc phục lỗi lọc nhóm, hàng đợi inline, khử N+1 Dashboard, gia cố bảo mật/tài liệu)
+
+- **File thay đổi:** `.gitignore`, `backend/.dockerignore`, `backend/requirements-dev.txt`, `backend/app/main.py`, `backend/app/core/models.py`, `backend/app/api/job_routes.py`, `backend/app/api/candidate_routes.py`, `backend/app/job/storage.py`, `backend/app/job/queue.py`, `backend/app/document/extractor.py`, `backend/app/document/ocr.py`, `backend/app/document/parser.py`, `backend/app/matching/embeddings.py`, `backend/app/matching/matcher.py`, `backend/tests/test_api.py`, `backend/tests/test_extractor.py`, `backend/tests/test_upload_queue.py`, `frontend/src/lib/types.ts`, `frontend/src/lib/jobs.ts`, `frontend/src/components/jobs/JobHeader.tsx`, `frontend/src/app/(app)/jobs/page.tsx`, `frontend/src/app/(app)/jobs/[id]/page.tsx`, `frontend/src/app/(app)/jobs/new/page.tsx`, `frontend/src/app/admin/page.tsx`, `README.md`, `ANALYSIS.md`
+- **Nội dung sửa:**
+  1. **Sửa lỗi lọc nhóm & polling trên Frontend:** Bổ sung chế độ lọc nhóm `fit_group` (`very_good` + `good`) và `pipeline_active` (`shortlisted` + `interview` + `hired`) trên `jobs/[id]/page.tsx` để bấm vào thẻ thống kê `LedgerStat` không làm ẩn mất ứng viên `≥ 90đ` hoặc ứng viên đang phỏng vấn/trúng tuyển; bọc `try/catch` chịu lỗi mạng tạm thời trong `waitForUploads` (`JobHeader.tsx`); đồng bộ nhãn `user.google_link` / `user.google_auto_link` trên `/admin` và gợi ý OCR ảnh trên `/jobs/new`.
+  2. **Sửa lỗi biên hàng đợi, giới hạn dung lượng & đọc model động ở Backend:** Cho vòng lặp `UPLOAD_MODE=inline` trong `candidate_routes.py` chạy đủ số lần retry tối đa để không bỏ sót bản ghi `queued` chứa `BYTEA` trong bảng `upload_jobs`; xử lý an toàn trường hợp vị trí bị xóa (`ON DELETE CASCADE`) khi worker đang chấm CV dở trong `queue.py`; giới hạn dung lượng file JD upload ở `create_job_from_file` (`400` nếu rỗng, `413` nếu vượt `UPLOAD_MAX_BYTES`); chuyển sang `extractor.get_model()` đọc động `OPENAI_MODEL`; bật `allow_credentials=True` và thêm `X-CSRF-Token` vào `CORSMiddleware`.
+  3. **Khử N+1 HTTP requests trên Dashboard `/jobs`:** Bổ sung `storage.list_candidates_by_managed_jobs()` và endpoint `GET /api/candidates/by-job` (phân quyền `admin`/`recruiter`) gom toàn bộ ứng viên theo `job_id` trong 1 câu SQL duy nhất thay vì gọi lẻ `GET /api/jobs/{id}/candidates` cho từng vị trí.
+  4. **Đồng bộ tài liệu & vệ sinh mã nguồn:** Cập nhật `ANALYSIS.md` (bảng `upload_jobs`, luồng HTTP 202, `safety.py`, `eval/`), cập nhật lệnh chạy Next.js `standalone` trong `README.md`, thêm `backend/eval/scores.json` vào `.gitignore`/`.dockerignore` và chuẩn hóa toàn bộ file CRLF sang LF (`chmod 644`).
+- **Lý do:** Xử lý triệt để 11 điểm tồn đọng phát hiện qua đợt rà soát toàn bộ hệ thống.
+- **Lưu ý / Rủi ro:** Hoàn toàn tương thích ngược với schema PostgreSQL hiện tại (không cần thêm migration mới); đã bổ sung 6 bài kiểm thử tự động mới bảo vệ toàn bộ các kịch bản biên vừa sửa.
+
+---
+
 ## Phiên cập nhật: 2026-12-20 (Hoàn thiện kiểm tra định dạng hàng đợi, bảo mật đề phỏng vấn AI, đánh giá song ngữ & kiểm chứng toàn diện PostgreSQL/Frontend)
 
 - **File thay đổi:** `Makefile`, `README.md`, `backend/app/document/parser.py`, `backend/app/job/queue.py`, `backend/app/candidate/interview.py`, `backend/eval/dataset.json`, `backend/eval/run_eval.py`, `backend/tests/test_upload_queue.py`, `backend/tests/test_safety.py`, `backend/tests/test_eval_dataset.py`, `frontend/src/components/jobs/JobHeader.tsx`

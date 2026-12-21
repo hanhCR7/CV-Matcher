@@ -24,6 +24,8 @@ const AUDIT_ACTION_META: Record<
   "user.password_reset_self": { label: "Tự đặt lại MK", tone: "info" },
   "user.verify_email": { label: "Xác minh email", tone: "positive" },
   "user.verify_email_admin": { label: "Admin xác minh email", tone: "info" },
+  "user.google_link": { label: "Gắn Google", tone: "info" },
+  "user.google_auto_link": { label: "Tự gắn Google", tone: "info" },
   "candidate.status_change": { label: "Chuyển vòng CV", tone: "accent" },
   "candidate.auto_triage": { label: "Sàng lọc nhanh AI", tone: "positive" },
   "candidate.interview_guide": { label: "Sinh câu hỏi PV", tone: "info" },

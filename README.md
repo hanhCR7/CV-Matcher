@@ -269,13 +269,15 @@ BACKEND_URL=http://127.0.0.1:8000 npm run dev
    uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips=127.0.0.1
    ```
    > Mỗi tiến trình uvicorn chạy `UPLOAD_WORKERS` luồng xử lý CV nền (ví dụ `--workers 2` × `UPLOAD_WORKERS=2` = 4 CV song song). Điều chỉnh theo hạn mức rate-limit OpenAI và tài nguyên máy.
-2. **Frontend (Next.js)**:
+2. **Frontend (Next.js Standalone)**:
    ```bash
    cd frontend
    npm ci
    BACKEND_URL=http://127.0.0.1:8000 npm run build
-   BACKEND_URL=http://127.0.0.1:8000 npm run start -- -p 3000
+   cp -r public .next/standalone/ && cp -r .next/static .next/standalone/.next/
+   PORT=3000 HOSTNAME=127.0.0.1 node .next/standalone/server.js
    ```
+   *(Hoặc chạy trực tiếp bằng container qua `frontend/Dockerfile` đã đóng gói sẵn bản standalone non-root).*
 3. **Reverse Proxy & Google OAuth**:
    - Đặt Nginx hoặc Caddy phía trước trỏ domain HTTPS về `127.0.0.1:3000` (Next.js tự proxy `/api/*` sang Backend; hoặc cấu hình proxy `/api/*` trực tiếp sang `127.0.0.1:8000` để giảm một bước trung gian).
    - Nếu dùng đăng nhập Google, hãy thêm đúng origin (`http://localhost:3000` khi phát triển hoặc `https://ten-mien-cua-ban` khi production) vào mục **Authorized JavaScript origins** trong Google Cloud Console.
@@ -351,7 +353,7 @@ Báo cáo gồm Spearman, AUC (fit vs nofit, maybe vs nofit), accuracy theo ngư
 | **PATCH** | `/api/users/{user_id}` | *(Admin)* Cập nhật vai trò, trạng thái khóa/mở, đặt lại mật khẩu, xác minh email, duyệt yêu cầu recruiter |
 | **GET** | `/api/audit-logs` | *(Admin)* Xem nhật ký hoạt động quản trị và phân quyền |
 | **POST** | `/api/jobs` | *(Admin / Recruiter)* Tạo mới Job từ nội dung JD văn bản dán trực tiếp (`{"raw_text": "..."}`) |
-| **POST** | `/api/jobs/upload` | *(Admin / Recruiter)* Tạo mới Job bằng cách upload file JD (`.pdf`, `.docx`, `.txt`, `.md`) |
+| **POST** | `/api/jobs/upload` | *(Admin / Recruiter)* Tạo mới Job bằng cách upload file JD (`.pdf`, `.docx`, `.txt`, `.md` hoặc ảnh `.png`, `.jpg`, `.jpeg`, `.webp` qua OCR; tối đa 15MB) |
 | **GET** | `/api/jobs` | *(Đã đăng nhập)* Lấy danh sách toàn bộ các vị trí tuyển dụng (Jobs) |
 | **GET** | `/api/jobs/{job_id}` | *(Đã đăng nhập)* Lấy thông tin chi tiết của một vị trí tuyển dụng |
 | **PATCH** | `/api/jobs/{job_id}/weights` | *(Admin / Chủ job)* Cập nhật tỷ lệ trọng số chấm điểm (`embedding_weight` 0–100%) và tính lại điểm ứng viên |
@@ -360,6 +362,7 @@ Báo cáo gồm Spearman, AUC (fit vs nofit, maybe vs nofit), accuracy theo ngư
 | **GET** | `/api/jobs/{job_id}/uploads` | *(Đã đăng nhập)* Trạng thái xử lý các CV đã nộp (admin/chủ job thấy tất cả, người khác chỉ thấy file của mình) — dùng để polling |
 | **GET** | `/api/uploads/{upload_id}` | *(Chủ file / chủ job / Admin)* Trạng thái một file trong hàng đợi (`attempts`, `error`, `candidate_id`) |
 | **GET** | `/api/jobs/{job_id}/candidates` | *(Đã đăng nhập)* Xem danh sách ứng viên (admin/chủ job thấy tất cả; tài khoản khác chỉ thấy CV của mình) |
+| **GET** | `/api/candidates/by-job` | *(Admin / Recruiter)* Lấy ứng viên gom theo `job_id` của các vị trí được quyền quản lý bằng 1 truy vấn SQL cho Dashboard |
 | **POST** | `/api/jobs/{job_id}/candidates/auto-triage` | *(Admin / Chủ job)* Sàng lọc nhanh hàng loạt hồ sơ `Mới nộp` theo ngưỡng điểm AI (Shortlist / Từ chối) |
 | **GET** | `/api/jobs/{job_id}/candidates/export` | *(Admin / Chủ job)* Xuất bảng xếp hạng ứng viên ra file CSV (UTF-8 BOM chuẩn tiếng Việt cho Excel) |
 | **PATCH** | `/api/candidates/{candidate_id}` | *(Admin / Chủ job)* Cập nhật trạng thái quy trình, ghi chú nội bộ HR và gửi email thông báo |

@@ -128,3 +128,13 @@ def test_call_json_requires_model_name(monkeypatch):
     monkeypatch.setattr(extractor, "MODEL", "")
     with pytest.raises(RuntimeError, match="OPENAI_MODEL"):
         extractor._call_json("sys", "user")
+
+
+def test_get_model_reads_env_dynamically_when_not_overridden(monkeypatch):
+    monkeypatch.setattr(extractor, "MODEL", extractor._UNSET)
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini-dynamic")
+    assert extractor.get_model() == "gpt-4o-mini-dynamic"
+
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    with pytest.raises(RuntimeError, match="OPENAI_MODEL"):
+        extractor.get_model()

@@ -160,3 +160,56 @@ def test_injection_in_raw_cv_text_adds_warning(client, sample_job, monkeypatch):
     _drain()
     cand = client.get(f"/api/jobs/{job['id']}/candidates").json()[0]
     assert any("prompt injection" in w for w in cand["match"]["warnings"])
+
+
+def test_inline_mode_transient_error_retries_and_never_leaves_queued_blob(client, sample_job, monkeypatch):
+    from app.core import db
+
+    job = _setup(client, monkeypatch, sample_job)
+    monkeypatch.setenv("UPLOAD_MODE", "inline")
+    monkeypatch.setenv("UPLOAD_MAX_ATTEMPTS", "2")
+
+    # Kịch bản 1: lỗi tạm thời ở lần 1, thành công ở lần 2 ngay trong request inline
+    calls = {"n": 0}
+
+    def flaky(_text):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("temporary openai timeout")
+        return ParsedCV(full_name="Binh")
+
+    monkeypatch.setattr(extractor, "extract_cv", flaky)
+    ok_resp = client.post(f"/api/jobs/{job['id']}/candidates", files=_files(("retry_ok.txt", "hello")))
+    assert ok_resp.status_code == 200
+    assert len(ok_resp.json()["candidates"]) == 1
+    assert ok_resp.json()["uploads"][0]["status"] == "done"
+    assert ok_resp.json()["uploads"][0]["attempts"] == 2
+
+    # Kịch bản 2: lỗi tạm thời cả 2 lần -> phải kết thúc ở failed và giải phóng BYTEA (content IS NULL)
+    monkeypatch.setattr(extractor, "extract_cv", lambda _t: (_ for _ in ()).throw(RuntimeError("still down")))
+    fail_resp = client.post(f"/api/jobs/{job['id']}/candidates", files=_files(("always_fail.txt", "hello")))
+    assert fail_resp.status_code == 422
+
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT filename, status, attempts, content FROM upload_jobs WHERE job_id = %s ORDER BY created_at",
+            (job["id"],),
+        ).fetchall()
+    by_name = {r["filename"]: r for r in rows}
+    assert by_name["retry_ok.txt"]["status"] == "done"
+    assert by_name["retry_ok.txt"]["content"] is None
+    assert by_name["always_fail.txt"]["status"] == "failed"
+    assert by_name["always_fail.txt"]["attempts"] == 2
+    assert by_name["always_fail.txt"]["content"] is None
+
+
+def test_worker_handles_job_deleted_mid_processing_without_crashing(client, sample_job, monkeypatch):
+    job = _setup(client, monkeypatch, sample_job)
+    client.post(f"/api/jobs/{job['id']}/candidates", files=_files(("in_flight.txt", "cv content")))
+
+    claimed = upload_queue.claim()
+    assert claimed is not None
+
+    # HR xóa vị trí ngay khi worker đang xử lý dở (ON DELETE CASCADE xóa luôn dòng upload_jobs)
+    assert client.delete(f"/api/jobs/{job['id']}").status_code == 200
+    assert upload_queue.process_claimed(claimed) is None

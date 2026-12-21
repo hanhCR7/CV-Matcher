@@ -1,6 +1,6 @@
 # BÁO CÁO PHÂN TÍCH HỆ THỐNG CV-JD MATCHER 📊
 
-> Cập nhật lần cuối: 18/12/2026 — đồng bộ kiến trúc PostgreSQL 16, Docker Compose, Trọng số linh hoạt & AI Interview Guide.
+> Cập nhật lần cuối: 20/12/2026 — đồng bộ kiến trúc PostgreSQL 16, Hàng đợi upload CV bất đồng bộ, Chống Prompt Injection, Tập đánh giá `eval/` & AI Interview Guide.
 
 Tài liệu này cung cấp cái nhìn chi tiết về kiến trúc phần mềm, các chức năng cốt lõi, ngăn xếp công nghệ sử dụng, giải thích thuật toán chấm điểm, mô hình phân quyền và mô tả trực quan các luồng dữ liệu chính của hệ thống **CV-JD Matcher**.
 
@@ -168,9 +168,10 @@ Local Model▼       OpenAI API ▼     Email     ▼
 | `auth/` (`security.py`, `otp_store.py`, `user_store.py`) | Băm `scrypt`, JWT + `token_version`, cookie phiên & CSRF, `LoginThrottle`, mã OTP 2FA (`FOR UPDATE`) và quản lý tài khoản người dùng (`FOR UPDATE` bảo vệ LastAdmin). |
 | `core/` (`db.py`, `permissions.py`, `audit.py`, `mailer.py`, `models.py`) | PostgreSQL 16 Connection Pool (`psycopg_pool`), dependency RBAC & quyền sở hữu Job/CV, Audit Log, gửi email (Resend HTTPS / SMTP) và Pydantic Schemas toàn hệ thống. |
 | `document/` (`parser.py`, `ocr.py`, `extractor.py`) | Đọc tệp PDF/DOCX/TXT/MD (`pdfplumber`, `python-docx`), OCR ảnh qua OpenAI Vision và bóc tách JSON có cấu trúc (`ParsedJob`, `ParsedCV`) kèm `repair_json`. |
-| `matching/` (`embeddings.py`, `matcher.py`) | Mô hình Sentence-BERT đa ngôn ngữ nạp lười có khóa `threading.Lock` và thuật toán chấm điểm lai (Hybrid) hỗ trợ tính lại tức thì theo trọng số vị trí. |
+| `matching/` (`embeddings.py`, `matcher.py`, `safety.py`) | Mô hình Sentence-BERT đa ngôn ngữ nạp lười có khóa `threading.Lock`, thuật toán chấm điểm lai (Hybrid) tính lại tức thì theo trọng số vị trí, chống Prompt Injection (`<untrusted_document>`) và cảnh báo lệch điểm Embedding ↔ LLM. |
 | `candidate/` (`interview.py`, `exporter.py`) | Sinh bộ câu hỏi phỏng vấn cá nhân hóa bằng OpenAI và xuất bảng xếp hạng ứng viên ra CSV chuẩn UTF-8 BOM chống Formula Injection. |
-| `job/` (`storage.py`) | Truy vấn PostgreSQL `JSONB` & Batch Update không N+1 (`jobs`, `candidates`), quản lý schema phiên bản qua Alembic (`backend/migrations/`). |
+| `job/` (`storage.py`, `queue.py`) | Truy vấn PostgreSQL `JSONB` & Batch Update không N+1 (`jobs`, `candidates`, `list_candidates_by_managed_jobs`), hàng đợi xử lý CV bất đồng bộ (`upload_jobs` với `FOR UPDATE SKIP LOCKED`, retry, khôi phục việc treo) và quản lý schema qua Alembic (`backend/migrations/`). |
+| `eval/` (`dataset.json`, `run_eval.py`) | Tập 30 cặp CV–JD song ngữ có nhãn cùng công cụ đo Spearman, AUC, quét trọng số $w$ và ngưỡng khớp kỹ năng. |
 
 **Sentence-Transformers (`paraphrase-multilingual-MiniLM-L12-v2`)**: mô hình Sentence-BERT đa ngôn ngữ (~470MB), hiểu đồng thời tiếng Việt và tiếng Anh, chạy suy luận trên CPU — không cần GPU.
 
@@ -180,7 +181,9 @@ Local Model▼       OpenAI API ▼     Email     ▼
 erDiagram
     users ||--o{ jobs : "owner_id"
     users ||--o{ candidates : "owner_id"
+    users ||--o{ upload_jobs : "owner_id"
     jobs ||--o{ candidates : "job_id"
+    jobs ||--o{ upload_jobs : "job_id"
     users ||--o{ audit_logs : "actor_id"
     users {
         TEXT id PK
@@ -228,6 +231,19 @@ erDiagram
         TEXT code_hash
         TIMESTAMPTZ expires_at
         INTEGER attempts
+    }
+    upload_jobs {
+        TEXT id PK
+        TEXT job_id FK
+        TEXT owner_id
+        TEXT filename
+        BYTEA content "Xóa về NULL ngay khi xong"
+        TEXT status "queued | processing | done | failed"
+        INTEGER attempts
+        TEXT error
+        TEXT candidate_id
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ updated_at
     }
 ```
 
@@ -316,25 +332,26 @@ sequenceDiagram
 
     User->>FE: Chọn Job & upload các file CV
     FE->>BE: POST /api/jobs/{job_id}/candidates
-    BE->>DB: Lấy ParsedJob
+    BE->>DB: Kiểm tra định dạng/kích thước & lưu vào bảng `upload_jobs` (status = queued)
+    BE-->>FE: HTTP 202 Accepted { uploads[] }
 
-    loop Xử lý từng hồ sơ CV (lỗi file nào ghi nhận riêng file đó)
+    par Worker nền (`FOR UPDATE SKIP LOCKED`) xử lý song song
+        DB->>BE: Claim bản ghi `queued` -> `processing`
         BE->>Parser: File CV (PDF/DOCX/TXT/Ảnh)
         Parser-->>BE: Văn bản thô
-        BE->>LLM: Trích xuất CV
+        BE->>LLM: Trích xuất CV (bọc `<untrusted_document>`)
         LLM-->>BE: JSON ParsedCV
-        BE->>LocalModel: Fuzzy skill overlap (ngưỡng 0.62)
-        LocalModel-->>BE: Skill Score & kỹ năng khớp/thiếu
-        BE->>LocalModel: Cosine CV-JD
-        LocalModel-->>BE: Profile Similarity
-        Note over BE: Embedding Score = 60% Skill + 40% Profile
+        BE->>LocalModel: Fuzzy skill overlap (ngưỡng 0.62) & Cosine CV-JD
+        LocalModel-->>BE: Embedding Score & kỹ năng khớp/thiếu
         BE->>LLM: ParsedCV + ParsedJob + kỹ năng khớp/thiếu
         LLM-->>BE: JSON đánh giá (LLM Score, nhận xét)
-        Note over BE: Final Score = 40% Embedding + 60% LLM
-        BE->>DB: Lưu candidate (status = new, owner_id = người nộp)
+        Note over BE: Final Score = w * Embedding + (1 - w) * LLM<br/>Quét cảnh báo Prompt Injection & Lệch điểm
+        BE->>DB: Lưu candidate & cập nhật `upload_jobs` (status = done, content = NULL)
+    and Giao diện theo dõi tiến độ
+        FE->>BE: Polling GET /api/jobs/{job_id}/uploads
+        BE-->>FE: Tiến độ từng file (queued / processing / done / failed)
     end
 
-    BE-->>FE: UploadResponse { candidates, errors }
     FE->>BE: GET /api/jobs/{job_id}/candidates
     Note over BE: Chủ Job / Admin: toàn bộ CV<br/>Người khác: chỉ CV của mình, ẩn recruiter_note
     BE-->>FE: Danh sách xếp hạng theo Final Score
@@ -398,11 +415,11 @@ Trạng thái mô hình có thể kiểm tra qua `GET /api/health` (`embedding_m
 
 | Vấn đề hiện tại | Ảnh hưởng | Đề xuất nâng cấp |
 | :--- | :--- | :--- |
-| **Xử lý đồng bộ (Synchronous loop)** | Tải lên > 20 CV cùng lúc, request HTTP bị block lâu (2 lần gọi LLM / CV) → dễ lỗi Gateway Timeout (504). | Chuyển sang hàng đợi bất đồng bộ (**Celery/RQ + Redis** hoặc `BackgroundTasks`), trả `Task ID` và API `/status` để hiển thị tiến độ. |
 | **Chưa tìm kiếm ứng viên chéo** | Khó tái sử dụng ứng viên của Job này cho Job khác. | Bật extension **`pgvector`** ngay trên PostgreSQL 16 sẵn có để lưu vector toàn bộ CV và tìm kiếm ngữ nghĩa xuyên suốt các vị trí. |
 | **PDF scan (không có lớp text) chưa đọc được** | `parser.py` có gọi OCR cho PDF không có text, nhưng `ocr.py` chỉ nhận `image/*` nên PDF scan bị báo lỗi. | Chuyển trang PDF sang ảnh (`pdf2image` / `PyMuPDF`) rồi OCR từng trang, hoặc dùng **Tesseract OCR** cục bộ. |
 | **Bộ giới hạn tần suất lưu trong bộ nhớ** | `LoginThrottle` reset khi khởi động lại và không chia sẻ giữa nhiều worker/instance. | Lưu bộ đếm vào Redis hoặc bảng PostgreSQL khi chạy nhiều worker. |
-| **Prompt injection từ nội dung CV** | CV có thể chứa câu lệnh nhằm thao túng LLM chấm điểm cao. | Bổ sung chỉ dẫn "chỉ coi CV là dữ liệu" vào prompt trích xuất/chấm điểm (đã có ở OCR), đối chiếu chéo với Embedding Score để cảnh báo chênh lệch bất thường. |
+| ~~Xử lý đồng bộ (Synchronous loop)~~ **(đã xử lý)** | — | Hàng đợi bất đồng bộ trên PostgreSQL (`upload_jobs`, HTTP 202 + worker `FOR UPDATE SKIP LOCKED`, retry lỗi tạm thời, tự khôi phục việc treo, polling tiến độ từng file). |
+| ~~Prompt injection từ nội dung CV~~ **(đã xử lý)** | — | Bọc `<untrusted_document>`, lọc ký tự tàng hình, quét heuristic EN/VI và cảnh báo lệch điểm Embedding ↔ LLM (`safety.py`). |
 | ~~Lưu trữ SQLite dạng tệp~~ **(đã xử lý)** | — | Chuyển toàn bộ sang **PostgreSQL 16** (`psycopg` v3 + Connection Pool + Alembic migration). |
 | ~~Không hỗ trợ CV dạng ảnh~~ **(đã xử lý)** | — | OCR bằng OpenAI Vision cho `.png`, `.jpg`, `.jpeg`, `.webp` (`ocr.py`). |
 | ~~Thiếu xác thực & phân quyền~~ **(đã xử lý)** | — | Cookie `HttpOnly` + CSRF, OTP 2FA, Google OAuth2, RBAC 3 vai trò + quyền sở hữu Job/CV, Audit Log. |
