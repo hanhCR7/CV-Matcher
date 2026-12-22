@@ -107,7 +107,7 @@ def build_candidates_csv(
             [
                 rank_map.get(cand.id, ""),
                 _safe_text(p.full_name or cand.filename),
-                _safe_text(p.email),
+                _safe_text(p.email or cand.contact_email),
                 phone,
                 _safe_text(p.location),
                 p.total_years_experience if p.total_years_experience is not None else "",

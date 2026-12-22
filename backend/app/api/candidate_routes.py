@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 
@@ -11,6 +12,7 @@ from ..core.models import (
     CANDIDATE_STATUSES,
     AutoTriageRequest,
     AutoTriageResponse,
+    BatchEmailFailure,
     CandidateOut,
     UpdateCandidateRequest,
     UploadError,
@@ -160,7 +162,8 @@ def auto_triage_job_candidates(
 
     sf = payload.shortlist_from
     rb = payload.reject_below
-    if sf is None and rb is None:
+    batch_existing_only = bool(payload.notify_shortlist and payload.include_existing_shortlist)
+    if sf is None and rb is None and not batch_existing_only:
         raise HTTPException(400, "Cần chọn ít nhất một quy tắc sàng lọc.")
     if sf is not None and not (0 <= sf <= 100):
         raise HTTPException(400, "Ngưỡng Shortlist phải nằm trong khoảng 0–100.")
@@ -169,18 +172,138 @@ def auto_triage_job_candidates(
     if sf is not None and rb is not None and rb > sf:
         raise HTTPException(400, "Ngưỡng Từ chối không được lớn hơn ngưỡng Shortlist.")
 
-    shortlisted_count, rejected_count, candidates = storage.auto_triage_candidates(
+    want_shortlist_mail = bool(payload.notify_shortlist and (sf is not None or payload.include_existing_shortlist))
+    want_reject_mail = bool(payload.notify_reject and rb is not None)
+    if (want_shortlist_mail or want_reject_mail) and not mailer.is_configured():
+        raise HTTPException(503, "Hệ thống chưa cấu hình máy chủ gửi email (SMTP).")
+
+    shortlisted_ids, rejected_ids, candidates = storage.auto_triage_candidates(
         job_id,
         shortlist_from=sf,
         reject_below=rb,
     )
+    shortlisted_count = len(shortlisted_ids)
+    rejected_count = len(rejected_ids)
 
-    if shortlisted_count > 0 or rejected_count > 0:
+    emailed_shortlist_count = 0
+    emailed_reject_count = 0
+    skipped_no_email_count = 0
+    skipped_warning_count = 0
+    skipped_already_notified_count = 0
+    email_failures: list[BatchEmailFailure] = []
+
+    if want_shortlist_mail or want_reject_mail:
+        target_candidates: list[CandidateOut] = []
+        for c in candidates:
+            if want_shortlist_mail and (
+                c.id in shortlisted_ids or (payload.include_existing_shortlist and c.status == "shortlisted")
+            ):
+                target_candidates.append(c)
+            elif want_reject_mail and c.id in rejected_ids:
+                target_candidates.append(c)
+
+        selected_id_set = set(payload.notify_candidate_ids) if payload.notify_candidate_ids is not None else None
+        to_send: list[tuple[CandidateOut, str]] = []
+        for c in target_candidates:
+            email = mailer.normalize_recipient_email(c.contact_email, c.parsed.email)
+            if not email:
+                skipped_no_email_count += 1
+                continue
+            if c.last_notified_status == c.status:
+                skipped_already_notified_count += 1
+                continue
+            has_warnings = bool(c.match.warnings)
+            if selected_id_set is not None:
+                selected = c.id in selected_id_set
+                if not selected and has_warnings:
+                    skipped_warning_count += 1
+            else:
+                if has_warnings:
+                    selected = False
+                    skipped_warning_count += 1
+                else:
+                    selected = True
+            if selected:
+                to_send.append((c, email))
+
+        def _send_one(item: tuple[CandidateOut, str]) -> tuple[CandidateOut, str, Exception | None]:
+            cand_item, to_addr = item
+            custom_msg = (
+                (payload.shortlist_email_message or "")
+                if cand_item.status == "shortlisted"
+                else (payload.reject_email_message or "")
+            )
+            try:
+                mailer.send_candidate_status_email(
+                    to_email=to_addr,
+                    candidate_name=cand_item.parsed.full_name or cand_item.filename,
+                    job_title=job.title,
+                    status=cand_item.status,
+                    custom_message=custom_msg,
+                )
+                return cand_item, to_addr, None
+            except Exception as exc:  # noqa: BLE001
+                return cand_item, to_addr, exc
+
+        if len(to_send) > 3:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                send_results = list(pool.map(_send_one, to_send))
+        else:
+            send_results = [_send_one(item) for item in to_send]
+
+        succeeded: list[tuple[str, str]] = []
+        for cand_item, to_addr, err in send_results:
+            if err is None:
+                succeeded.append((cand_item.id, cand_item.status))
+                if cand_item.status == "shortlisted":
+                    emailed_shortlist_count += 1
+                else:
+                    emailed_reject_count += 1
+            else:
+                logger.warning("Không gửi được email thông báo hàng loạt tới %s: %s", to_addr, err)
+                email_failures.append(
+                    BatchEmailFailure(
+                        candidate_id=cand_item.id,
+                        candidate_name=cand_item.parsed.full_name or cand_item.filename,
+                        email=to_addr,
+                        status=cand_item.status,
+                        detail="Không gửi được email thông báo tới hộp thư này.",
+                    )
+                )
+
+        if succeeded:
+            notified_at = storage.mark_candidates_notified(job.id, succeeded)
+            succeeded_map = dict(succeeded)
+            candidates = [
+                c.model_copy(
+                    update={
+                        "last_notified_status": succeeded_map[c.id],
+                        "last_notified_at": notified_at,
+                    }
+                )
+                if c.id in succeeded_map
+                else c
+                for c in candidates
+            ]
+
+    if (
+        shortlisted_count > 0
+        or rejected_count > 0
+        or emailed_shortlist_count > 0
+        or emailed_reject_count > 0
+        or email_failures
+    ):
         parts = []
         if shortlisted_count > 0 and sf is not None:
             parts.append(f"+{shortlisted_count} Shortlist (>={sf:g}đ)")
         if rejected_count > 0 and rb is not None:
             parts.append(f"+{rejected_count} Từ chối (<{rb:g}đ)")
+        if emailed_shortlist_count > 0:
+            parts.append(f"gửi {emailed_shortlist_count} mail Shortlist")
+        if emailed_reject_count > 0:
+            parts.append(f"gửi {emailed_reject_count} mail Từ chối")
+        if email_failures:
+            parts.append(f"{len(email_failures)} mail lỗi")
         audit.record(
             "candidate.auto_triage",
             actor=user,
@@ -192,6 +315,12 @@ def auto_triage_job_candidates(
     return AutoTriageResponse(
         shortlisted_count=shortlisted_count,
         rejected_count=rejected_count,
+        emailed_shortlist_count=emailed_shortlist_count,
+        emailed_reject_count=emailed_reject_count,
+        skipped_no_email_count=skipped_no_email_count,
+        skipped_warning_count=skipped_warning_count,
+        skipped_already_notified_count=skipped_already_notified_count,
+        email_failures=email_failures,
         candidates=candidates,
     )
 
@@ -216,12 +345,12 @@ def update_candidate_pipeline(
     if payload.notify_email:
         if not mailer.is_configured():
             raise HTTPException(503, "Hệ thống chưa cấu hình máy chủ gửi email (SMTP).")
-        raw_email = (cand.parsed.email or "").strip()
+        raw_email = mailer.normalize_recipient_email(cand.contact_email, cand.parsed.email)
         if not raw_email and cand.owner_id:
             owner = user_store.get_by_id(cand.owner_id)
             if owner:
-                raw_email = owner.email
-        if not raw_email or "@" not in raw_email:
+                raw_email = mailer.normalize_recipient_email(owner.email)
+        if not raw_email:
             raise HTTPException(400, "Hồ sơ này không có địa chỉ email hợp lệ để gửi thông báo.")
         recipient_email = raw_email
 
@@ -242,10 +371,16 @@ def update_candidate_pipeline(
         except Exception as exc:  # noqa: BLE001
             logger.exception("Không gửi được email thông báo tới ứng viên %s", recipient_email)
             raise HTTPException(503, "Đã lưu trạng thái nhưng chưa gửi được email thông báo.") from exc
+        notified_at = storage.mark_candidates_notified(job.id, [(updated.id, updated.status)])
+        updated = updated.model_copy(
+            update={"last_notified_status": updated.status, "last_notified_at": notified_at}
+        )
 
-    if payload.status is not None and payload.status != cand.status:
+    status_changed = payload.status is not None and payload.status != cand.status
+    email_sent = bool(payload.notify_email and recipient_email)
+    if status_changed or email_sent:
         detail = f"{job.title}: {cand.status} -> {updated.status}"
-        if payload.notify_email:
+        if email_sent:
             detail += f" (đã gửi email tới {recipient_email})"
         audit.record(
             "candidate.status_change",

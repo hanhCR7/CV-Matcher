@@ -1,5 +1,27 @@
 # Tổng Hợp Thay Đổi Dự Án (`CHANGES_SUMMARY.md`)
 
+## Phiên cập nhật: 2026-12-22 (Triển khai gửi email thông báo bán tự động hàng loạt & duyệt lẻ cho nhóm Shortlist / Từ chối)
+
+- **File thay đổi:** `backend/migrations/versions/0003_candidate_email_tracking.py` (mới), `backend/app/core/mailer.py`, `backend/app/core/models.py`, `backend/app/job/storage.py`, `backend/app/candidate/exporter.py`, `backend/app/api/candidate_routes.py`, `backend/tests/test_candidate_pipeline.py`, `frontend/src/lib/types.ts`, `frontend/src/lib/jobs.ts`, `frontend/src/components/jobs/CandidateBatchPanels.tsx`, `frontend/src/app/(app)/jobs/[id]/page.tsx`, `frontend/src/components/jobs/CandidateCard.tsx`, `frontend/src/components/jobs/CandidateDrawers.tsx`
+- **Nội dung sửa:**
+  - **Cơ sở dữ liệu & Migration:** Thêm Alembic migration `0003_candidate_email_tracking` (và đồng bộ `storage.SCHEMA_STATEMENTS` kèm `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`) bổ sung hai cột `last_notified_status` và `last_notified_at` trên bảng `candidates`. Thêm `storage.mark_candidates_notified()` cập nhật lô qua `UNNEST` và `LEFT JOIN users` để phân giải `contact_email` (ưu tiên `parsed.email`, dự phòng email tài khoản nộp đơn) không phát sinh N+1 query.
+  - **Backend API & Email:** Bổ sung `mailer.normalize_recipient_email()`; mở rộng `CandidateOut`, `AutoTriageRequest`, `AutoTriageResponse` và thêm `BatchEmailFailure`. Nâng cấp `POST /api/jobs/{job_id}/candidates/auto-triage` kiểm tra cấu hình SMTP trước khi ghi DB (HTTP 503), hỗ trợ gửi email hàng loạt cho nhóm `Shortlist`, ô tích riêng cho nhóm `Từ chối` (mặc định tắt), chế độ gửi bổ sung/gửi bù cho hồ sơ đã ở `Shortlist` (`include_existing_shortlist`), phân loại an toàn bỏ qua hồ sơ thiếu email/đã gửi trùng/có cờ `match.warnings`, gửi độc lập từng hộp thư (`ThreadPoolExecutor` khi > 3 mail) để lỗi 1 hộp thư không hỏng cả lô, và ghi đầy đủ thống kê vào audit log. Cập nhật `PATCH /api/candidates/{id}` lưu vết `last_notified_status` / `last_notified_at` và ghi audit log cả khi gửi lại mail trên cùng trạng thái. Cập nhật cột Email trong CSV exporter dùng `p.email or cand.contact_email` (giữ nguyên thứ tự 20 cột).
+  - **Frontend UI:** Mở rộng `AutoTriagePanel` với ô tích gửi email `Shortlist`, ô tích gửi bù cho nhóm `Shortlist` chưa nhận mail, ô tích riêng nhóm `Từ chối` (mặc định tắt), lời nhắn riêng từng nhóm và danh sách xem trước 3 nhóm kiểm duyệt (*Đủ điều kiện* / *Cần xem tay* / *Không gửi được*). Đồng bộ `CandidateCard` mở khung xác nhận gửi mail cho cả nút `Shortlist` lẻ, hiển thị huy hiệu `Đã gửi mail ...` kèm thời gian gửi và khóa ô tích gửi mail khi hồ sơ thiếu email hợp lệ.
+  - **Kiểm thử:** Bổ sung 4 bài kiểm thử tự động mới trong `test_candidate_pipeline.py` bao phủ 3 nhóm kiểm duyệt, fallback email tài khoản, chống gửi trùng khi gửi bù, cô lập lỗi từng hộp thư, chặn HTTP 503 khi chưa cấu hình mailer và theo dõi dấu thời điểm gửi mail ở luồng duyệt lẻ.
+- **Lý do:** Triển khai đầy đủ luồng nghiệp vụ đã chốt trong `docs/cv-jd-matching/srs/cv-jd-matching-flows.md`, giúp nhà tuyển dụng phản hồi nhanh ứng viên đạt chuẩn mà vẫn tránh rủi ro gửi nhầm từ CV có cảnh báo hoặc gửi trùng lặp.
+- **Lưu ý / Rủi ro:** Tương thích ngược hoàn toàn với dữ liệu và API cũ (mọi trường mới đều có giá trị mặc định an toàn); cần chạy `make migrate` (`alembic upgrade head`) lên phiên bản `0003_candidate_email_tracking` trước khi triển khai production.
+
+---
+
+## Phiên cập nhật: 2026-12-21 (Thiết kế & bổ sung luồng SRS gửi email thông báo bán tự động cho ứng viên)
+
+- **File thay đổi:** `docs/cv-jd-matching/srs/cv-jd-matching-semi-auto-candidate-email-swimlane.puml` (mới), `docs/cv-jd-matching/srs/cv-jd-matching-semi-auto-candidate-email-swimlane.svg` (mới), `docs/cv-jd-matching/srs/cv-jd-matching-semi-auto-candidate-email-swimlane.png` (mới), `docs/cv-jd-matching/srs/cv-jd-matching-flows.md`, `docs/_shared/activity.log`
+- **Nội dung sửa:** Thiết kế sơ đồ Swimlane PlantUML (4 vai trò, 7 nhánh quyết định) và bổ sung đặc tả luồng nghiệp vụ *"Quy trình sàng lọc hồ sơ và gửi email thông báo bán tự động cho ứng viên"* vào `cv-jd-matching-flows.md`: hỗ trợ gửi email hàng loạt cho nhóm đạt ngưỡng `Shortlist` và ô tích riêng (mặc định tắt) cho nhóm dưới ngưỡng `Từ chối`, tự động chia 3 nhóm kiểm duyệt an toàn (*Đủ điều kiện* / *Cần xem tay do cảnh báo nghi vấn* / *Không gửi email*), đồng bộ khung xác nhận gửi mail cho nút `Shortlist` lẻ trên thẻ ứng viên, xử lý lỗi độc lập từng hộp thư và gắn dấu chống gửi trùng.
+- **Lý do:** Chuẩn hóa thiết kế nghiệp vụ trước khi triển khai tính năng gửi email bán tự động cho ứng viên, ngăn rủi ro gửi nhầm từ CV có cảnh báo hoặc lỗi bóc tách email.
+- **Lưu ý / Rủi ro:** Chỉ bổ sung tài liệu đặc tả SRS trong `docs/`, chưa thay đổi mã nguồn thực thi Backend/Frontend.
+
+---
+
 ## Phiên cập nhật: 2026-12-21 (Bổ sung OCR đa trang cho file PDF scan bằng `pypdfium2` ngay trong RAM & cố định đường dẫn thực thi `Makefile`)
 
 - **File thay đổi:** `Makefile`, `README.md`, `ANALYSIS.md`, `backend/.env.example`, `backend/requirements.txt`, `backend/app/document/ocr.py`, `backend/tests/test_ocr.py`, `backend/tests/test_parser.py`, `frontend/src/components/jobs/JobHeader.tsx`, `frontend/src/app/(app)/jobs/new/page.tsx`

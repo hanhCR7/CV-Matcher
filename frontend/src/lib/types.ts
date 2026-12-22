@@ -170,6 +170,9 @@ export interface Candidate {
   status: CandidateStatus;
   recruiter_note: string;
   interview_guide?: InterviewGuide | null;
+  contact_email?: string;
+  last_notified_status?: CandidateStatus | null;
+  last_notified_at?: string | null;
 }
 
 export interface UpdateCandidatePayload {
@@ -179,14 +182,34 @@ export interface UpdateCandidatePayload {
   email_message?: string;
 }
 
+export interface BatchEmailFailure {
+  candidate_id: string;
+  candidate_name: string;
+  email: string;
+  status: CandidateStatus;
+  detail: string;
+}
+
 export interface AutoTriagePayload {
   shortlist_from: number | null;
   reject_below: number | null;
+  notify_shortlist?: boolean;
+  notify_reject?: boolean;
+  include_existing_shortlist?: boolean;
+  notify_candidate_ids?: string[];
+  shortlist_email_message?: string;
+  reject_email_message?: string;
 }
 
 export interface AutoTriageResponse {
   shortlisted_count: number;
   rejected_count: number;
+  emailed_shortlist_count?: number;
+  emailed_reject_count?: number;
+  skipped_no_email_count?: number;
+  skipped_warning_count?: number;
+  skipped_already_notified_count?: number;
+  email_failures?: BatchEmailFailure[];
   candidates: Candidate[];
 }
 

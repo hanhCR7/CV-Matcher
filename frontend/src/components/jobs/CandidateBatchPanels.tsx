@@ -1,7 +1,48 @@
 "use client";
 
+import { resolveCandidateEmail } from "@/lib/jobs";
+import type { Candidate } from "@/lib/types";
 import { Alert, Button, controlBaseClass } from "@/components/ui";
 import { Chip } from "./bits";
+
+export type TriageEmailGroup = "ready" | "warning" | "blocked";
+
+export function classifyTriageEmailCandidate(
+  candidate: Candidate,
+  targetStatus: "shortlisted" | "rejected",
+): { group: TriageEmailGroup; email: string; reason: string } {
+  const email = resolveCandidateEmail(candidate);
+  if (!email) {
+    const phone = candidate.parsed.phone?.trim();
+    return {
+      group: "blocked",
+      email: "",
+      reason: phone
+        ? `Thiếu email — liên hệ qua SĐT (${phone})`
+        : "Thiếu email — liên hệ qua SĐT",
+    };
+  }
+  if (candidate.last_notified_status === targetStatus) {
+    return {
+      group: "blocked",
+      email,
+      reason: "Đã gửi mail trước đó",
+    };
+  }
+  const warningCount = candidate.match.warnings?.length ?? 0;
+  if (warningCount > 0) {
+    return {
+      group: "warning",
+      email,
+      reason: `Có ${warningCount} cảnh báo nghi vấn`,
+    };
+  }
+  return {
+    group: "ready",
+    email,
+    reason: "Đủ điều kiện",
+  };
+}
 
 export type SkillLensMode = "missing" | "matched";
 
@@ -192,37 +233,122 @@ export function ScoringWeightsPanel({
 
 export function AutoTriagePanel({
   newCandidatesCount,
+  emailEnabled,
   enableShortlist,
   shortlistFrom,
   enableReject,
   rejectBelow,
   previewShortlistCount,
   previewRejectCount,
+  shortlistCandidates,
+  existingUnnotifiedShortlistCandidates,
+  rejectCandidates,
+  notifyShortlist,
+  includeExistingShortlist,
+  notifyReject,
+  shortlistEmailMessage,
+  rejectEmailMessage,
+  manualEmailOverrides,
   busy,
   error,
   onChangeEnableShortlist,
   onChangeShortlistFrom,
   onChangeEnableReject,
   onChangeRejectBelow,
+  onChangeNotifyShortlist,
+  onChangeIncludeExistingShortlist,
+  onChangeNotifyReject,
+  onChangeShortlistEmailMessage,
+  onChangeRejectEmailMessage,
+  onToggleCandidateEmail,
+  onResetEmailOverrides,
   onClose,
   onApply,
 }: {
   newCandidatesCount: number;
+  emailEnabled: boolean;
   enableShortlist: boolean;
   shortlistFrom: number;
   enableReject: boolean;
   rejectBelow: number;
   previewShortlistCount: number;
   previewRejectCount: number;
+  shortlistCandidates: Candidate[];
+  existingUnnotifiedShortlistCandidates: Candidate[];
+  rejectCandidates: Candidate[];
+  notifyShortlist: boolean;
+  includeExistingShortlist: boolean;
+  notifyReject: boolean;
+  shortlistEmailMessage: string;
+  rejectEmailMessage: string;
+  manualEmailOverrides: Record<string, boolean>;
   busy: boolean;
   error: string;
   onChangeEnableShortlist: (checked: boolean) => void;
   onChangeShortlistFrom: (val: number) => void;
   onChangeEnableReject: (checked: boolean) => void;
   onChangeRejectBelow: (val: number) => void;
+  onChangeNotifyShortlist: (checked: boolean) => void;
+  onChangeIncludeExistingShortlist: (checked: boolean) => void;
+  onChangeNotifyReject: (checked: boolean) => void;
+  onChangeShortlistEmailMessage: (val: string) => void;
+  onChangeRejectEmailMessage: (val: string) => void;
+  onToggleCandidateEmail: (id: string, checked: boolean) => void;
+  onResetEmailOverrides: () => void;
   onClose: () => void;
   onApply: () => void;
 }) {
+  const emailRows = [
+    ...(emailEnabled && notifyShortlist
+      ? [
+          ...(enableShortlist
+            ? shortlistCandidates.map((candidate) => ({
+                candidate,
+                targetStatus: "shortlisted" as const,
+                isExisting: false,
+                ...classifyTriageEmailCandidate(candidate, "shortlisted"),
+              }))
+            : []),
+          ...(includeExistingShortlist
+            ? existingUnnotifiedShortlistCandidates.map((candidate) => ({
+                candidate,
+                targetStatus: "shortlisted" as const,
+                isExisting: true,
+                ...classifyTriageEmailCandidate(candidate, "shortlisted"),
+              }))
+            : []),
+        ]
+      : []),
+    ...(emailEnabled && notifyReject && enableReject
+      ? rejectCandidates.map((candidate) => ({
+          candidate,
+          targetStatus: "rejected" as const,
+          isExisting: false,
+          ...classifyTriageEmailCandidate(candidate, "rejected"),
+        }))
+      : []),
+  ];
+
+  const readyCount = emailRows.filter((r) => r.group === "ready").length;
+  const warningCount = emailRows.filter((r) => r.group === "warning").length;
+  const blockedCount = emailRows.filter((r) => r.group === "blocked").length;
+  const selectedEmailCount = emailRows.filter(
+    (r) => r.group !== "blocked" && (manualEmailOverrides[r.candidate.id] ?? r.group === "ready"),
+  ).length;
+  const hasManualOverrides = Object.keys(manualEmailOverrides).length > 0;
+  const statusUpdateCount = previewShortlistCount + previewRejectCount;
+  const thresholdInvalid = enableShortlist && enableReject && rejectBelow > shortlistFrom;
+  const canSubmit =
+    !thresholdInvalid &&
+    (statusUpdateCount > 0 || (emailEnabled && notifyShortlist && includeExistingShortlist && selectedEmailCount > 0));
+
+  const applyLabel =
+    statusUpdateCount === 0 && selectedEmailCount > 0
+      ? `Gửi ${selectedEmailCount} email Shortlist`
+      : selectedEmailCount > 0
+        ? `Áp dụng (${statusUpdateCount} hồ sơ) & Gửi ${selectedEmailCount} email`
+        : `Áp dụng (${statusUpdateCount} hồ sơ)`;
+
   return (
     <div
       data-testid="auto-triage-panel"
@@ -233,7 +359,7 @@ export function AutoTriagePanel({
           Sàng lọc nhanh theo ngưỡng điểm phù hợp
         </h3>
         <p className="mt-0.5 text-xs text-soft">
-          Chỉ áp dụng cho <b className="text-ink">{newCandidatesCount} hồ sơ đang ở trạng thái Mới nộp</b>. Các hồ sơ bạn đã xử lý trước đó được giữ nguyên.
+          Phân loại tự động áp dụng cho <b className="text-ink">{newCandidatesCount} hồ sơ đang ở trạng thái Mới nộp</b>. Các hồ sơ bạn đã xử lý trước đó được giữ nguyên.
         </p>
       </div>
 
@@ -295,6 +421,189 @@ export function AutoTriagePanel({
         </div>
       </div>
 
+      {/* Khu vực gửi email thông báo bán tự động */}
+      <div className="mt-3.5 rounded-[10px] border border-line bg-subtle/35 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-ink">
+            Thông báo email bán tự động cho ứng viên
+          </span>
+          {emailEnabled && (notifyShortlist || notifyReject) && (
+            <span className="text-[11px] font-semibold tabular-nums text-accent">
+              Sẽ gửi {selectedEmailCount} email
+            </span>
+          )}
+        </div>
+
+        {!emailEnabled ? (
+          <p className="mt-1.5 text-xs text-soft">
+            Chưa cấu hình dịch vụ gửi email (SMTP / Resend) nên tính năng gửi thư hàng loạt đang tạm khóa.
+          </p>
+        ) : (
+          <div className="mt-2.5 flex flex-col gap-3">
+            <div className="rounded-[8px] border border-line bg-card p-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-ink">
+                <input
+                  type="checkbox"
+                  data-testid="triage-notify-shortlist"
+                  checked={notifyShortlist}
+                  onChange={(e) => onChangeNotifyShortlist(e.target.checked)}
+                  className="h-4 w-4"
+                />
+                <span>Gửi email thông báo cho ứng viên đạt Shortlist</span>
+              </label>
+
+              {existingUnnotifiedShortlistCandidates.length > 0 && (
+                <div className="mt-2 pl-6">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-soft">
+                    <input
+                      type="checkbox"
+                      data-testid="triage-include-existing-shortlist"
+                      checked={notifyShortlist && includeExistingShortlist}
+                      disabled={!notifyShortlist}
+                      onChange={(e) => onChangeIncludeExistingShortlist(e.target.checked)}
+                      className="h-3.5 w-3.5"
+                    />
+                    <span>
+                      Gửi kèm/gửi bù cho <b className="text-ink">{existingUnnotifiedShortlistCandidates.length}</b> hồ sơ đã ở Shortlist nhưng chưa nhận email
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {notifyShortlist && (
+                <textarea
+                  rows={2}
+                  value={shortlistEmailMessage}
+                  onChange={(e) => onChangeShortlistEmailMessage(e.target.value)}
+                  placeholder="Lời nhắn thêm cho nhóm Shortlist (ví dụ: Bộ phận Tuyển dụng sẽ liên hệ bạn trong 1–2 ngày làm việc tới để xếp lịch phỏng vấn…)"
+                  className={`${controlBaseClass} mt-2.5 py-2! text-xs!`}
+                />
+              )}
+            </div>
+
+            <div className="rounded-[8px] border border-line bg-card p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-ink">
+                  <input
+                    type="checkbox"
+                    data-testid="triage-notify-reject"
+                    checked={notifyReject}
+                    onChange={(e) => onChangeNotifyReject(e.target.checked)}
+                    className="h-4 w-4"
+                  />
+                  <span>Gửi thư cảm ơn / kết quả cho nhóm dưới ngưỡng Từ chối</span>
+                </label>
+                <Chip tone="default">Mặc định tắt</Chip>
+              </div>
+              {notifyReject && (
+                <textarea
+                  rows={2}
+                  value={rejectEmailMessage}
+                  onChange={(e) => onChangeRejectEmailMessage(e.target.value)}
+                  placeholder="Lời nhắn thêm cho nhóm Từ chối (tùy chọn)…"
+                  className={`${controlBaseClass} mt-2.5 py-2! text-xs!`}
+                />
+              )}
+            </div>
+
+            {(notifyShortlist || notifyReject) && (
+              <div
+                data-testid="triage-email-preview"
+                className="rounded-[8px] border border-line bg-card p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="font-semibold text-ink">Danh sách xem trước nhận email:</span>
+                    <Chip tone="positive">{readyCount} đủ điều kiện</Chip>
+                    {warningCount > 0 && <Chip tone="amber">{warningCount} cần xem tay</Chip>}
+                    {blockedCount > 0 && <Chip tone="default">{blockedCount} không gửi được</Chip>}
+                  </div>
+                  {hasManualOverrides && (
+                    <button
+                      type="button"
+                      onClick={onResetEmailOverrides}
+                      className="cursor-pointer text-[11px] font-semibold text-accent hover:underline"
+                    >
+                      Khôi phục mặc định
+                    </button>
+                  )}
+                </div>
+
+                {emailRows.length === 0 ? (
+                  <p className="mt-2 text-xs text-soft">
+                    Chưa có hồ sơ nào thuộc diện gửi email theo ngưỡng hiện tại.
+                  </p>
+                ) : (
+                  <ul className="mt-2.5 flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-1">
+                    {emailRows.map((row) => {
+                      const isBlocked = row.group === "blocked";
+                      const checked =
+                        !isBlocked && (manualEmailOverrides[row.candidate.id] ?? row.group === "ready");
+                      const warningsText = row.candidate.match.warnings?.join("\n");
+                      const name = row.candidate.parsed.full_name || row.candidate.filename;
+                      return (
+                        <li
+                          key={`${row.targetStatus}-${row.candidate.id}`}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-[8px] border px-2.5 py-2 text-xs ${
+                            row.group === "warning"
+                              ? "border-amber/35 bg-amber-soft/55"
+                              : isBlocked
+                                ? "border-line bg-subtle/45 opacity-80"
+                                : "border-line bg-subtle/20"
+                          }`}
+                        >
+                          <label
+                            className={`flex min-w-0 flex-1 items-center gap-2 ${
+                              isBlocked ? "cursor-not-allowed" : "cursor-pointer"
+                            }`}
+                            title={row.group === "warning" ? warningsText : undefined}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={isBlocked}
+                              onChange={(e) =>
+                                onToggleCandidateEmail(row.candidate.id, e.target.checked)
+                              }
+                              className="h-3.5 w-3.5 shrink-0"
+                            />
+                            <span className="truncate font-semibold text-ink">{name}</span>
+                            <span className="shrink-0 font-bold tabular-nums text-soft">
+                              {Math.round(row.candidate.match.final_score)}đ
+                            </span>
+                            <Chip tone={row.targetStatus === "shortlisted" ? "positive" : "danger"}>
+                              {row.targetStatus === "shortlisted"
+                                ? row.isExisting
+                                  ? "Shortlist sẵn"
+                                  : "Shortlist"
+                                : "Từ chối"}
+                            </Chip>
+                            {row.email && (
+                              <span className="truncate text-soft">{row.email}</span>
+                            )}
+                          </label>
+                          <span
+                            className={`shrink-0 text-[11px] font-medium ${
+                              row.group === "warning"
+                                ? "text-amber"
+                                : isBlocked
+                                  ? "text-muted"
+                                  : "text-positive"
+                            }`}
+                          >
+                            {row.group === "warning" ? `⚠ ${row.reason}` : row.reason}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
         <span className="text-xs text-soft">
           Hồ sơ nằm ở khoảng điểm giữa sẽ giữ nguyên trạng thái <b>Mới nộp</b> để bạn xem xét thủ công.
@@ -313,14 +622,10 @@ export function AutoTriagePanel({
             type="button"
             small
             loading={busy}
-            disabled={
-              (!enableShortlist && !enableReject) ||
-              (enableShortlist && enableReject && rejectBelow > shortlistFrom) ||
-              previewShortlistCount + previewRejectCount === 0
-            }
+            disabled={!canSubmit}
             onClick={onApply}
           >
-            Áp dụng ({previewShortlistCount + previewRejectCount} hồ sơ)
+            {applyLabel}
           </Button>
         </div>
       </div>
