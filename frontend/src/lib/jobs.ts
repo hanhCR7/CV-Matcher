@@ -176,6 +176,18 @@ export function scoreTone(score: number): { text: string; bar: string; ring: str
   return { text: "text-danger", bar: "bg-danger", ring: "border-danger" };
 }
 
+export function resolveCandidateEmail(
+  c: Pick<Candidate, "contact_email" | "parsed">,
+): string {
+  for (const raw of [c.contact_email, c.parsed?.email]) {
+    const val = (raw ?? "").trim();
+    if (!val || !val.includes("@") || /\s/.test(val)) continue;
+    const at = val.indexOf("@");
+    if (at > 0 && at < val.length - 1) return val;
+  }
+  return "";
+}
+
 export function formatDate(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
@@ -264,7 +276,7 @@ export function downloadCandidatesCsv(
     const cells: (string | number)[] = [
       rankOf.get(c.id) ?? "",
       sanitizeCsvText(p.full_name || c.filename),
-      sanitizeCsvText(p.email),
+      sanitizeCsvText(p.email || c.contact_email),
       phone,
       sanitizeCsvText(p.location),
       p.total_years_experience != null ? p.total_years_experience : "",

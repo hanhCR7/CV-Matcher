@@ -122,6 +122,9 @@ class CandidateOut(BaseModel):
     status: str = "new"
     recruiter_note: str = ""
     interview_guide: Optional[InterviewGuide] = None
+    contact_email: str = ""
+    last_notified_status: Optional[str] = None
+    last_notified_at: Optional[datetime] = None
 
 
 class UpdateCandidateRequest(BaseModel):
@@ -131,14 +134,34 @@ class UpdateCandidateRequest(BaseModel):
     email_message: Optional[str] = None
 
 
+class BatchEmailFailure(BaseModel):
+    candidate_id: str
+    candidate_name: str
+    email: str
+    status: str
+    detail: str
+
+
 class AutoTriageRequest(BaseModel):
     shortlist_from: Optional[float] = 75.0
     reject_below: Optional[float] = 50.0
+    notify_shortlist: bool = False
+    notify_reject: bool = False
+    include_existing_shortlist: bool = False
+    notify_candidate_ids: Optional[List[str]] = None
+    shortlist_email_message: Optional[str] = None
+    reject_email_message: Optional[str] = None
 
 
 class AutoTriageResponse(BaseModel):
     shortlisted_count: int = 0
     rejected_count: int = 0
+    emailed_shortlist_count: int = 0
+    emailed_reject_count: int = 0
+    skipped_no_email_count: int = 0
+    skipped_warning_count: int = 0
+    skipped_already_notified_count: int = 0
+    email_failures: List[BatchEmailFailure] = Field(default_factory=list)
     candidates: List[CandidateOut] = Field(default_factory=list)
 
 

@@ -13,7 +13,7 @@ from typing import Any, Mapping, TypeVar
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
-from ..core import db
+from ..core import db, mailer
 from ..core.models import CandidateOut, InterviewGuide, JobOut, MatchResult, ParsedCV, ParsedJob
 
 # Re-export `get_conn` so sibling modules (`user_store`, `otp_store`, `audit`) keep a single entry point.
@@ -61,12 +61,16 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         owner_id TEXT,
         status TEXT NOT NULL DEFAULT 'new',
         recruiter_note TEXT NOT NULL DEFAULT '',
-        interview_guide_json JSONB
+        interview_guide_json JSONB,
+        last_notified_status TEXT,
+        last_notified_at TIMESTAMPTZ
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_candidates_job_id ON candidates(job_id)",
     "CREATE INDEX IF NOT EXISTS idx_candidates_job_owner ON candidates(job_id, owner_id)",
     "CREATE INDEX IF NOT EXISTS idx_candidates_job_status ON candidates(job_id, status)",
+    "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS last_notified_status TEXT",
+    "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS last_notified_at TIMESTAMPTZ",
     """
     CREATE TABLE IF NOT EXISTS audit_logs (
         id TEXT PRIMARY KEY,
@@ -197,7 +201,10 @@ def update_job_weights(job_id: str, embedding_weight: int) -> tuple[JobOut, list
             return None
 
         cand_rows = conn.execute(
-            "SELECT * FROM candidates WHERE job_id = %s FOR UPDATE",
+            """SELECT c.*, (SELECT u.email FROM users u WHERE u.id = c.owner_id) AS owner_email
+               FROM candidates c
+               WHERE c.job_id = %s
+               FOR UPDATE OF c""",
             (job_id,),
         ).fetchall()
 
@@ -243,7 +250,7 @@ def add_candidate(
         row = conn.execute(
             """INSERT INTO candidates (id, job_id, filename, parsed_json, match_json, created_at, owner_id)
                VALUES (%s, %s, %s, %s, %s, %s, %s)
-               RETURNING *""",
+               RETURNING *, (SELECT u.email FROM users u WHERE u.id = candidates.owner_id) AS owner_email""",
             (
                 cand_id,
                 job_id,
@@ -262,16 +269,20 @@ def list_candidates(job_id: str, owner_id: str | None = None) -> list[CandidateO
     with get_conn() as conn:
         if owner_id is None:
             rows = conn.execute(
-                """SELECT * FROM candidates
-                   WHERE job_id = %s
-                   ORDER BY (match_json->>'final_score')::double precision DESC, created_at DESC""",
+                """SELECT c.*, u.email AS owner_email
+                   FROM candidates c
+                   LEFT JOIN users u ON u.id = c.owner_id
+                   WHERE c.job_id = %s
+                   ORDER BY (c.match_json->>'final_score')::double precision DESC, c.created_at DESC""",
                 (job_id,),
             ).fetchall()
         else:
             rows = conn.execute(
-                """SELECT * FROM candidates
-                   WHERE job_id = %s AND owner_id = %s
-                   ORDER BY (match_json->>'final_score')::double precision DESC, created_at DESC""",
+                """SELECT c.*, u.email AS owner_email
+                   FROM candidates c
+                   LEFT JOIN users u ON u.id = c.owner_id
+                   WHERE c.job_id = %s AND c.owner_id = %s
+                   ORDER BY (c.match_json->>'final_score')::double precision DESC, c.created_at DESC""",
                 (job_id, owner_id),
             ).fetchall()
     return [_row_to_candidate(r) for r in rows]
@@ -286,13 +297,17 @@ def list_candidates_by_managed_jobs(*, owner_id: str | None = None) -> dict[str,
     with get_conn() as conn:
         if owner_id is None:
             rows = conn.execute(
-                """SELECT c.* FROM candidates c
+                """SELECT c.*, u.email AS owner_email
+                   FROM candidates c
+                   LEFT JOIN users u ON u.id = c.owner_id
                    ORDER BY c.job_id, (c.match_json->>'final_score')::double precision DESC, c.created_at DESC"""
             ).fetchall()
         else:
             rows = conn.execute(
-                """SELECT c.* FROM candidates c
+                """SELECT c.*, u.email AS owner_email
+                   FROM candidates c
                    JOIN jobs j ON j.id = c.job_id
+                   LEFT JOIN users u ON u.id = c.owner_id
                    WHERE j.owner_id = %s
                    ORDER BY c.job_id, (c.match_json->>'final_score')::double precision DESC, c.created_at DESC""",
                 (owner_id,),
@@ -307,7 +322,13 @@ def list_candidates_by_managed_jobs(*, owner_id: str | None = None) -> dict[str,
 
 def get_candidate(candidate_id: str) -> CandidateOut | None:
     with get_conn() as conn:
-        row = conn.execute("SELECT * FROM candidates WHERE id = %s", (candidate_id,)).fetchone()
+        row = conn.execute(
+            """SELECT c.*, u.email AS owner_email
+               FROM candidates c
+               LEFT JOIN users u ON u.id = c.owner_id
+               WHERE c.id = %s""",
+            (candidate_id,),
+        ).fetchone()
     return _row_to_candidate(row) if row else None
 
 
@@ -330,7 +351,7 @@ def update_candidate(
                SET status = COALESCE(%s, status, 'new'),
                    recruiter_note = COALESCE(%s, recruiter_note, '')
                WHERE id = %s
-               RETURNING *""",
+               RETURNING *, (SELECT u.email FROM users u WHERE u.id = candidates.owner_id) AS owner_email""",
             (status, recruiter_note, candidate_id),
         ).fetchone()
     return _row_to_candidate(updated) if updated else None
@@ -342,10 +363,29 @@ def save_candidate_interview_guide(candidate_id: str, guide: InterviewGuide) -> 
             """UPDATE candidates
                SET interview_guide_json = %s
                WHERE id = %s
-               RETURNING *""",
+               RETURNING *, (SELECT u.email FROM users u WHERE u.id = candidates.owner_id) AS owner_email""",
             (Jsonb(guide.model_dump(mode="json")), candidate_id),
         ).fetchone()
     return _row_to_candidate(updated) if updated else None
+
+
+def mark_candidates_notified(job_id: str, items: list[tuple[str, str]]) -> datetime:
+    """Ghi nhận trạng thái & thời điểm gửi email thông báo cho nhiều hồ sơ bằng 1 câu Batch UPDATE."""
+    notified_at = _now()
+    if not items:
+        return notified_at
+    ids = [cid for cid, _ in items]
+    statuses = [st for _, st in items]
+    with get_conn() as conn:
+        conn.execute(
+            """UPDATE candidates AS c
+               SET last_notified_status = v.status,
+                   last_notified_at = %s
+               FROM UNNEST(%s::text[], %s::text[]) AS v(id, status)
+               WHERE c.id = v.id AND c.job_id = %s""",
+            (notified_at, ids, statuses, job_id),
+        )
+    return notified_at
 
 
 def auto_triage_candidates(
@@ -353,55 +393,60 @@ def auto_triage_candidates(
     *,
     shortlist_from: float | None = 75.0,
     reject_below: float | None = 50.0,
-) -> tuple[int, int, list[CandidateOut]]:
+) -> tuple[set[str], set[str], list[CandidateOut]]:
     """Phân loại hàng loạt hồ sơ `new` trực tiếp trên cột JSONB bằng 1 câu UPDATE duy nhất (không N+1)."""
     with get_conn() as conn:
         conn.execute("SELECT id FROM jobs WHERE id = %s FOR UPDATE", (job_id,))
 
-        changed_rows = conn.execute(
-            """UPDATE candidates
-               SET status = CASE
-                   WHEN %s::double precision IS NOT NULL
-                        AND (match_json->>'final_score')::double precision >= %s::double precision
-                   THEN 'shortlisted'
-                   WHEN %s::double precision IS NOT NULL
-                        AND (match_json->>'final_score')::double precision < %s::double precision
-                   THEN 'rejected'
-                   ELSE status
-               END
-               WHERE job_id = %s
-                 AND (status IS NULL OR status = 'new')
-                 AND (
-                     (%s::double precision IS NOT NULL
-                      AND (match_json->>'final_score')::double precision >= %s::double precision)
-                     OR
-                     (%s::double precision IS NOT NULL
-                      AND (match_json->>'final_score')::double precision < %s::double precision)
-                 )
-               RETURNING status""",
-            (
-                shortlist_from,
-                shortlist_from,
-                reject_below,
-                reject_below,
-                job_id,
-                shortlist_from,
-                shortlist_from,
-                reject_below,
-                reject_below,
-            ),
-        ).fetchall()
+        if shortlist_from is not None or reject_below is not None:
+            changed_rows = conn.execute(
+                """UPDATE candidates
+                   SET status = CASE
+                       WHEN %s::double precision IS NOT NULL
+                            AND (match_json->>'final_score')::double precision >= %s::double precision
+                       THEN 'shortlisted'
+                       WHEN %s::double precision IS NOT NULL
+                            AND (match_json->>'final_score')::double precision < %s::double precision
+                       THEN 'rejected'
+                       ELSE status
+                   END
+                   WHERE job_id = %s
+                     AND (status IS NULL OR status = 'new')
+                     AND (
+                         (%s::double precision IS NOT NULL
+                          AND (match_json->>'final_score')::double precision >= %s::double precision)
+                         OR
+                         (%s::double precision IS NOT NULL
+                          AND (match_json->>'final_score')::double precision < %s::double precision)
+                     )
+                   RETURNING id, status""",
+                (
+                    shortlist_from,
+                    shortlist_from,
+                    reject_below,
+                    reject_below,
+                    job_id,
+                    shortlist_from,
+                    shortlist_from,
+                    reject_below,
+                    reject_below,
+                ),
+            ).fetchall()
+        else:
+            changed_rows = []
 
         all_rows = conn.execute(
-            """SELECT * FROM candidates
-               WHERE job_id = %s
-               ORDER BY (match_json->>'final_score')::double precision DESC, created_at DESC""",
+            """SELECT c.*, u.email AS owner_email
+               FROM candidates c
+               LEFT JOIN users u ON u.id = c.owner_id
+               WHERE c.job_id = %s
+               ORDER BY (c.match_json->>'final_score')::double precision DESC, c.created_at DESC""",
             (job_id,),
         ).fetchall()
 
-    shortlisted_count = sum(1 for r in changed_rows if r["status"] == "shortlisted")
-    rejected_count = sum(1 for r in changed_rows if r["status"] == "rejected")
-    return shortlisted_count, rejected_count, [_row_to_candidate(r) for r in all_rows]
+    shortlisted_ids = {r["id"] for r in changed_rows if r["status"] == "shortlisted"}
+    rejected_ids = {r["id"] for r in changed_rows if r["status"] == "rejected"}
+    return shortlisted_ids, rejected_ids, [_row_to_candidate(r) for r in all_rows]
 
 
 def _row_to_job(row: Mapping[str, Any]) -> JobOut:
@@ -426,16 +471,24 @@ def _row_to_candidate(
 ) -> CandidateOut:
     raw_guide = row.get("interview_guide_json")
     guide = _parse_model(InterviewGuide, raw_guide) if raw_guide else None
+    parsed = _parse_model(ParsedCV, row["parsed_json"])
     match = match_override if match_override is not None else _parse_model(MatchResult, row["match_json"])
+    contact_email = mailer.normalize_recipient_email(parsed.email, row.get("owner_email"))
+    last_notified_status = row.get("last_notified_status") or None
+    raw_notified_at = row.get("last_notified_at")
+    last_notified_at = _as_datetime(raw_notified_at) if raw_notified_at else None
     return CandidateOut(
         id=row["id"],
         job_id=row["job_id"],
         filename=row["filename"],
-        parsed=_parse_model(ParsedCV, row["parsed_json"]),
+        parsed=parsed,
         match=match,
         created_at=_as_datetime(row["created_at"]),
         owner_id=row.get("owner_id"),
         status=row.get("status") or "new",
         recruiter_note=row.get("recruiter_note") or "",
         interview_guide=guide,
+        contact_email=contact_email,
+        last_notified_status=last_notified_status,
+        last_notified_at=last_notified_at,
     )

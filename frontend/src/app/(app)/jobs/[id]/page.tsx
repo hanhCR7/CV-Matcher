@@ -27,6 +27,7 @@ import { CandidateCard } from "@/components/jobs/CandidateCard";
 import { CandidateCompareModal } from "@/components/jobs/CandidateCompareModal";
 import {
   AutoTriagePanel,
+  classifyTriageEmailCandidate,
   JdSkillLens,
   LedgerStat,
   ScoringWeightsPanel,
@@ -242,9 +243,16 @@ function CandidateSection({
   const [shortlistFrom, setShortlistFrom] = useState(75);
   const [enableReject, setEnableReject] = useState(true);
   const [rejectBelow, setRejectBelow] = useState(50);
+  const [notifyShortlist, setNotifyShortlist] = useState(false);
+  const [includeExistingShortlist, setIncludeExistingShortlist] = useState(false);
+  const [notifyReject, setNotifyReject] = useState(false);
+  const [shortlistEmailMessage, setShortlistEmailMessage] = useState("");
+  const [rejectEmailMessage, setRejectEmailMessage] = useState("");
+  const [manualEmailOverrides, setManualEmailOverrides] = useState<Record<string, boolean>>({});
   const [triageBusy, setTriageBusy] = useState(false);
   const [triageError, setTriageError] = useState("");
   const [triageNotice, setTriageNotice] = useState("");
+  const [triageWarn, setTriageWarn] = useState("");
 
   const selectedForCompare = useMemo(
     () =>
@@ -369,39 +377,113 @@ function CandidateSection({
     () => effectiveCandidates.filter((c) => (c.status ?? "new") === "new"),
     [effectiveCandidates],
   );
-  const previewShortlistCount = useMemo(
+  const shortlistPreviewCandidates = useMemo(
     () =>
       enableShortlist
-        ? newCandidates.filter((c) => c.match.final_score >= shortlistFrom).length
-        : 0,
+        ? newCandidates.filter((c) => c.match.final_score >= shortlistFrom)
+        : [],
     [enableShortlist, newCandidates, shortlistFrom],
   );
-  const previewRejectCount = useMemo(
+  const rejectPreviewCandidates = useMemo(
     () =>
       enableReject
         ? newCandidates.filter(
             (c) =>
               (!enableShortlist || c.match.final_score < shortlistFrom) &&
               c.match.final_score < rejectBelow,
-          ).length
-        : 0,
+          )
+        : [],
     [enableReject, enableShortlist, newCandidates, rejectBelow, shortlistFrom],
   );
+  const existingUnnotifiedShortlistCandidates = useMemo(
+    () =>
+      effectiveCandidates.filter(
+        (c) => c.status === "shortlisted" && c.last_notified_status !== "shortlisted",
+      ),
+    [effectiveCandidates],
+  );
+  const previewShortlistCount = shortlistPreviewCandidates.length;
+  const previewRejectCount = rejectPreviewCandidates.length;
+  const emailEnabled = !!config?.email_enabled;
+  const selectedEmailIds = useMemo(() => {
+    if (!emailEnabled) return [];
+    const ids: string[] = [];
+    const addEligible = (list: Candidate[], targetStatus: "shortlisted" | "rejected") => {
+      for (const c of list) {
+        const { group } = classifyTriageEmailCandidate(c, targetStatus);
+        if (group === "blocked") continue;
+        if (manualEmailOverrides[c.id] ?? group === "ready") {
+          ids.push(c.id);
+        }
+      }
+    };
+    if (notifyShortlist) {
+      if (enableShortlist) addEligible(shortlistPreviewCandidates, "shortlisted");
+      if (includeExistingShortlist) addEligible(existingUnnotifiedShortlistCandidates, "shortlisted");
+    }
+    if (notifyReject && enableReject) {
+      addEligible(rejectPreviewCandidates, "rejected");
+    }
+    return ids;
+  }, [
+    emailEnabled,
+    enableReject,
+    enableShortlist,
+    existingUnnotifiedShortlistCandidates,
+    includeExistingShortlist,
+    manualEmailOverrides,
+    notifyReject,
+    notifyShortlist,
+    rejectPreviewCandidates,
+    shortlistPreviewCandidates,
+  ]);
 
   async function runAutoTriage() {
     setTriageBusy(true);
     setTriageError("");
     setTriageNotice("");
+    setTriageWarn("");
     try {
+      const sendingEmails = emailEnabled && (notifyShortlist || notifyReject);
       const res = await autoTriageCandidates(job.id, {
         shortlist_from: enableShortlist ? shortlistFrom : null,
         reject_below: enableReject ? rejectBelow : null,
+        notify_shortlist: emailEnabled && notifyShortlist,
+        notify_reject: emailEnabled && notifyReject,
+        include_existing_shortlist: emailEnabled && notifyShortlist && includeExistingShortlist,
+        notify_candidate_ids: sendingEmails ? selectedEmailIds : undefined,
+        shortlist_email_message:
+          emailEnabled && notifyShortlist ? shortlistEmailMessage : undefined,
+        reject_email_message: emailEnabled && notifyReject ? rejectEmailMessage : undefined,
       });
       onReplaced(res.candidates);
       setTriageOpen(false);
+      setManualEmailOverrides({});
+
+      const summaryParts: string[] = [];
+      if (res.shortlisted_count > 0 || res.rejected_count > 0) {
+        summaryParts.push(
+          `Đã phân loại: ${res.shortlisted_count} hồ sơ vào Shortlist, ${res.rejected_count} hồ sơ sang Từ chối`,
+        );
+      }
+      const sentShortlist = res.emailed_shortlist_count ?? 0;
+      const sentReject = res.emailed_reject_count ?? 0;
+      if (sentShortlist > 0) summaryParts.push(`đã gửi ${sentShortlist} email Shortlist`);
+      if (sentReject > 0) summaryParts.push(`đã gửi ${sentReject} email Từ chối`);
+      if ((res.skipped_no_email_count ?? 0) > 0) {
+        summaryParts.push(`${res.skipped_no_email_count} hồ sơ thiếu email`);
+      }
       setTriageNotice(
-        `Đã phân loại xong: ${res.shortlisted_count} hồ sơ vào Shortlist, ${res.rejected_count} hồ sơ sang Từ chối.`,
+        summaryParts.length > 0 ? `${summaryParts.join(" · ")}.` : "Đã hoàn tất sàng lọc nhanh.",
       );
+
+      const failures = res.email_failures ?? [];
+      if (failures.length > 0) {
+        const failedNames = failures.map((f) => `${f.candidate_name} (${f.email})`).join(", ");
+        setTriageWarn(
+          `Có ${failures.length} email chưa gửi được: ${failedNames}. Trạng thái hồ sơ vẫn được giữ nguyên để bạn gửi lại sau.`,
+        );
+      }
     } catch (err) {
       setTriageError(errorMessage(err));
     } finally {
@@ -545,6 +627,12 @@ function CandidateSection({
         </div>
       )}
 
+      {triageWarn && (
+        <div className="mt-2.5">
+          <Alert kind="warn">{triageWarn}</Alert>
+        </div>
+      )}
+
       {recruiterMode && weightsOpen && (
         <ScoringWeightsPanel
           draftWeight={draftWeight}
@@ -567,18 +655,37 @@ function CandidateSection({
       {recruiterMode && triageOpen && (
         <AutoTriagePanel
           newCandidatesCount={newCandidates.length}
+          emailEnabled={emailEnabled}
           enableShortlist={enableShortlist}
           shortlistFrom={shortlistFrom}
           enableReject={enableReject}
           rejectBelow={rejectBelow}
           previewShortlistCount={previewShortlistCount}
           previewRejectCount={previewRejectCount}
+          shortlistCandidates={shortlistPreviewCandidates}
+          existingUnnotifiedShortlistCandidates={existingUnnotifiedShortlistCandidates}
+          rejectCandidates={rejectPreviewCandidates}
+          notifyShortlist={notifyShortlist}
+          includeExistingShortlist={includeExistingShortlist}
+          notifyReject={notifyReject}
+          shortlistEmailMessage={shortlistEmailMessage}
+          rejectEmailMessage={rejectEmailMessage}
+          manualEmailOverrides={manualEmailOverrides}
           busy={triageBusy}
           error={triageError}
           onChangeEnableShortlist={setEnableShortlist}
           onChangeShortlistFrom={setShortlistFrom}
           onChangeEnableReject={setEnableReject}
           onChangeRejectBelow={setRejectBelow}
+          onChangeNotifyShortlist={setNotifyShortlist}
+          onChangeIncludeExistingShortlist={setIncludeExistingShortlist}
+          onChangeNotifyReject={setNotifyReject}
+          onChangeShortlistEmailMessage={setShortlistEmailMessage}
+          onChangeRejectEmailMessage={setRejectEmailMessage}
+          onToggleCandidateEmail={(cid, checked) =>
+            setManualEmailOverrides((prev) => ({ ...prev, [cid]: checked }))
+          }
+          onResetEmailOverrides={() => setManualEmailOverrides({})}
           onClose={() => setTriageOpen(false)}
           onApply={runAutoTriage}
         />

@@ -33,6 +33,18 @@ def is_configured() -> bool:
     return bool(os.environ.get("SMTP_HOST", "").strip() or os.environ.get("RESEND_API_KEY", "").strip())
 
 
+def normalize_recipient_email(*candidates: str | None) -> str:
+    """Trả về địa chỉ email người nhận hợp lệ đầu tiên trong danh sách, hoặc chuỗi rỗng."""
+    for raw in candidates:
+        val = (raw or "").strip()
+        if not val or "@" not in val or any(ch.isspace() for ch in val):
+            continue
+        local, _, domain = val.partition("@")
+        if local and domain:
+            return val
+    return ""
+
+
 def app_base_url() -> str:
     return (os.environ.get("APP_BASE_URL") or "http://localhost:3000").strip().rstrip("/")
 

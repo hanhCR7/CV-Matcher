@@ -10,6 +10,7 @@ import {
   generateInterviewGuide,
   RATING_LABEL,
   ratingOf,
+  resolveCandidateEmail,
   updateCandidate,
   type Rating,
 } from "@/lib/jobs";
@@ -121,6 +122,7 @@ export function CandidateCard({
 
   const p = candidate.parsed;
   const m = candidate.match;
+  const contactEmail = resolveCandidateEmail(candidate);
   const score = Math.round(m.final_score);
   const visual = scoreVisual(m.final_score);
   const rating = ratingOf(candidate);
@@ -165,10 +167,23 @@ export function CandidateCard({
     setActionError("");
     setPipelineError("");
     setPipelineOk("");
-    if (emailEnabled && (nextStatus === "interview" || nextStatus === "hired" || nextStatus === "rejected")) {
+    if (
+      emailEnabled &&
+      (nextStatus === "shortlisted" ||
+        nextStatus === "interview" ||
+        nextStatus === "hired" ||
+        nextStatus === "rejected")
+    ) {
+      const hasWarnings = (m.warnings?.length ?? 0) > 0;
+      const alreadySent = candidate.last_notified_status === nextStatus;
       setDraftStatus(nextStatus);
       setDraftNote(candidate.recruiter_note ?? "");
-      setNotifyEmail(nextStatus === "interview");
+      setNotifyEmail(
+        (nextStatus === "shortlisted" || nextStatus === "interview") &&
+          Boolean(contactEmail) &&
+          !hasWarnings &&
+          !alreadySent,
+      );
       setPipelineOpen(true);
       return;
     }
@@ -330,6 +345,23 @@ export function CandidateCard({
             >
               {!canManagePipeline && status === "new" ? "Đã nộp · Chờ duyệt" : CANDIDATE_STATUS_LABEL[status]}
             </span>
+            {canManagePipeline && candidate.last_notified_status && (
+              <span
+                data-testid="candidate-emailed-badge"
+                title={
+                  candidate.last_notified_at
+                    ? `Đã gửi email thông báo lúc ${new Date(candidate.last_notified_at).toLocaleString("vi-VN")}`
+                    : "Đã gửi email thông báo"
+                }
+                className="inline-flex items-center gap-1 rounded-[6px] border border-positive/25 bg-positive-soft px-2 py-0.5 text-[11px] font-medium text-positive"
+              >
+                <svg className="h-3 w-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect width="20" height="16" x="2" y="4" rx="2" />
+                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+                </svg>
+                <span>Đã gửi mail {CANDIDATE_STATUS_LABEL[candidate.last_notified_status]}</span>
+              </span>
+            )}
           </div>
 
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-soft">
@@ -614,7 +646,8 @@ export function CandidateCard({
       {canManagePipeline && pipelineOpen && (
         <CandidatePipelineDrawer
           candidateId={candidate.id}
-          candidateEmail={p.email || ""}
+          candidateEmail={contactEmail}
+          lastNotifiedStatus={candidate.last_notified_status ?? null}
           emailEnabled={emailEnabled}
           draftStatus={draftStatus}
           draftNote={draftNote}

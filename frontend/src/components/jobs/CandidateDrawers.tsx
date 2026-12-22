@@ -9,6 +9,7 @@ import { Chip } from "./bits";
 export function CandidatePipelineDrawer({
   candidateId,
   candidateEmail,
+  lastNotifiedStatus = null,
   emailEnabled,
   draftStatus,
   draftNote,
@@ -26,6 +27,7 @@ export function CandidatePipelineDrawer({
 }: {
   candidateId: string;
   candidateEmail: string;
+  lastNotifiedStatus?: CandidateStatus | null;
   emailEnabled: boolean;
   draftStatus: CandidateStatus;
   draftNote: string;
@@ -91,19 +93,31 @@ export function CandidatePipelineDrawer({
 
       {emailEnabled && (
         <div className="mt-3 border-t border-line pt-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-ink">
+          <label
+            className={`inline-flex items-center gap-2 text-xs font-semibold ${
+              candidateEmail ? "cursor-pointer text-ink" : "cursor-not-allowed text-muted"
+            }`}
+          >
             <input
               type="checkbox"
-              checked={notifyEmail}
+              disabled={!candidateEmail}
+              checked={Boolean(candidateEmail) && notifyEmail}
               onChange={(e) => onChangeNotifyEmail(e.target.checked)}
               className="h-4 w-4"
             />
             <span>
               Gửi email thông báo trạng thái <b>{CANDIDATE_STATUS_LABEL[draftStatus]}</b> tới ứng viên
-              {candidateEmail ? ` (${candidateEmail})` : ""}
+              {candidateEmail
+                ? ` (${candidateEmail})`
+                : " (Không có địa chỉ email hợp lệ trong hồ sơ — cần liên hệ qua SĐT)"}
             </span>
           </label>
-          {notifyEmail && (
+          {candidateEmail && lastNotifiedStatus === draftStatus && (
+            <p className="mt-1 pl-6 text-[11px] text-amber">
+              Đã gửi thông báo trạng thái này trước đó — tích chọn nếu muốn gửi lại.
+            </p>
+          )}
+          {candidateEmail && notifyEmail && (
             <textarea
               rows={2}
               value={emailMessage}
@@ -120,7 +134,7 @@ export function CandidatePipelineDrawer({
           Đóng
         </Button>
         <Button type="submit" small loading={busy}>
-          {emailEnabled && notifyEmail ? "Lưu & gửi email" : "Lưu cập nhật"}
+          {emailEnabled && candidateEmail && notifyEmail ? "Lưu & gửi email" : "Lưu cập nhật"}
         </Button>
       </div>
     </form>

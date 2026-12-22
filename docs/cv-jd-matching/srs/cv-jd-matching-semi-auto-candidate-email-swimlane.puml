@@ -1,0 +1,91 @@
+@startuml
+!theme plain
+title Quy trình sàng lọc hồ sơ và gửi email thông báo bán tự động cho ứng viên
+
+|Nhà tuyển dụng|
+start
+:Xem danh sách và điểm xếp hạng\nhồ sơ ứng viên của vị trí tuyển dụng;
+
+if (Hình thức xử lý hồ sơ?) then (Duyệt lẻ từng hồ sơ)
+  |Nhà tuyển dụng|
+  :Bấm chuyển trạng thái trên thẻ ứng viên\n(Shortlist, Mời phỏng vấn,\nTrúng tuyển hoặc Từ chối);
+
+  |Hệ thống CV-JD Matcher|
+  :Mở khung xác nhận trạng thái,\nghi chú nội bộ và tùy chọn gửi email\n(áp dụng cho cả nút Shortlist lẻ);
+
+  |Nhà tuyển dụng|
+  :Tùy chọn tích Gửi email thông báo,\nnhập lời nhắn riêng và bấm Lưu;
+else (Sàng lọc nhanh hàng loạt)
+  |Nhà tuyển dụng|
+  :Mở bảng Sàng lọc nhanh, chọn ngưỡng\nđiểm Shortlist và hoặc ngưỡng Từ chối;
+
+  |Hệ thống CV-JD Matcher|
+  if (Đã cấu hình dịch vụ gửi email?) then (Chưa cấu hình)
+    |Hệ thống CV-JD Matcher|
+    :Khóa các ô tích gửi email và báo\nchưa cấu hình dịch vụ gửi thư;
+  else (Đã cấu hình)
+    |Nhà tuyển dụng|
+    :Tùy chọn tích Gửi email nhóm Shortlist,\nô tích riêng Gửi thư cảm ơn nhóm Từ chối\n(mặc định tắt) và nhập lời nhắn chung;
+
+    |Hệ thống CV-JD Matcher|
+    if (Bật gửi email cho ít nhất 1 nhóm?) then (Không bật)
+      |Hệ thống CV-JD Matcher|
+      :Hiển thị số lượng hồ sơ\ndự kiến chuyển trạng thái;
+    else (Có bật)
+      |Hệ thống CV-JD Matcher|
+      :Lọc hồ sơ Mới nộp thuộc ngưỡng đã chọn,\nkiểm tra email và lịch sử gửi thông báo;
+
+      if (Email hợp lệ và chưa gửi ở trạng thái này?) then (Không)
+        |Hệ thống CV-JD Matcher|
+        :Xếp nhóm Không gửi email (khóa ô tích,\nnhắc liên hệ SĐT nếu thiếu email);
+      else (Có)
+        |Hệ thống CV-JD Matcher|
+        if (Có cảnh báo nghi vấn hoặc lệch điểm lớn?) then (Có cảnh báo)
+          |Hệ thống CV-JD Matcher|
+          :Xếp nhóm Cần xem tay\n(mặc định bỏ tích gửi email);
+        else (Không cảnh báo)
+          |Hệ thống CV-JD Matcher|
+          :Xếp nhóm Đủ điều kiện\n(mặc định tích chọn gửi email);
+        endif
+      endif
+
+      |Nhà tuyển dụng|
+      :Rà soát danh sách xem trước và điều chỉnh\ntích chọn các ứng viên nhận email;
+    endif
+  endif
+
+  |Nhà tuyển dụng|
+  :Xác nhận bấm Áp dụng sàng lọc;
+endif
+
+|Hệ thống CV-JD Matcher|
+:Cập nhật và lưu trạng thái hồ sơ mới;
+
+if (Có hồ sơ hợp lệ được chọn gửi email?) then (Không)
+  |Hệ thống CV-JD Matcher|
+  :Ghi nhật ký hoạt động và hiển thị\nkết quả cập nhật trạng thái;
+  stop
+else (Có)
+  |Hệ thống CV-JD Matcher|
+  :Tạo yêu cầu gửi thư độc lập cho từng hồ sơ\ntheo mẫu trạng thái và lời nhắn;
+
+  |Dịch vụ Email|
+  :Gửi email thông báo Shortlist hoặc\nkết quả ứng tuyển tới từng hộp thư;
+
+  if (Gửi tới hộp thư thành công?) then (Thành công)
+    |Hệ thống CV-JD Matcher|
+    :Gắn dấu Đã gửi email kèm thời điểm\nđể chống gửi trùng ở các đợt sau;
+    :Ghi nhật ký hoạt động và hiển thị\ntổng kết số hồ sơ gửi thành công;
+
+    |Ứng viên|
+    :Nhận email thông báo\nShortlist hoặc kết quả\nứng tuyển từ Nhà tuyển dụng;
+    stop
+  else (Lỗi gửi thư)
+    |Hệ thống CV-JD Matcher|
+    :Giữ nguyên trạng thái hồ sơ đã lưu,\nlưu danh sách lỗi để gửi lại sau;
+    :Ghi nhật ký hoạt động và hiển thị\ncảnh báo các hộp thư gửi lỗi;
+    stop
+  endif
+endif
+
+@enduml
