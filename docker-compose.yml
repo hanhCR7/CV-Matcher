@@ -20,6 +20,42 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    container_name: cvmatcher-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    # MinIO đã gỡ image `minio/minio` khỏi Docker Hub; đặt trong profile tùy chọn `storage`
+    # để `docker compose up` mặc định chạy ngay. Bật bằng: `docker compose --profile storage up -d`.
+    # Có thể đổi image S3-compatible khác (vd RustFS / AWS S3 / R2) qua biến `MINIO_IMAGE`.
+    image: ${MINIO_IMAGE:-pgsty/minio:latest}
+    container_name: cvmatcher-minio
+    profiles: ["storage"]
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      # Map ra cổng host 9010/9011 để tránh xung đột với dịch vụ khác đang chiếm cổng 9000.
+      # Trong mạng nội bộ Docker, backend vẫn kết nối thẳng qua `http://minio:9000`.
+      - "${MINIO_API_PORT:-9010}:9000"
+      - "${MINIO_CONSOLE_PORT:-9011}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   backend:
     build:
       context: ./backend
@@ -29,11 +65,14 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     env_file:
       - path: ./backend/.env
         required: false
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-cvmatcher}:${POSTGRES_PASSWORD:-cvmatcher}@db:5432/${POSTGRES_DB:-cv_matcher}
+      REDIS_URL: redis://redis:6379/0
     ports:
       - "8000:8000"
     volumes:
@@ -65,3 +104,4 @@ services:
 volumes:
   pgdata:
   hf_cache:
+  minio_data:

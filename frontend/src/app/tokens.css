@@ -20,10 +20,10 @@
   --bg-subtle-hover: #e6e3db;
   --bg-glass: rgba(255, 255, 255, 0.88);
 
-  /* 2 & 3. Hệ chữ (Mực Than & Xám Đá) */
+  /* 2 & 3. Hệ chữ (Mực Than & Xám Đá) — đạt chuẩn tương phản WCAG AA ≥ 4.5:1 */
   --text-main: #181a1f;
-  --text-soft: #5b6270;
-  --text-muted: #757c8a;
+  --text-soft: #525866;
+  --text-muted: #5e6573;
 
   /* Đường viền sắc nét từ tông Xám Đá ấm */
   --border-line: #e3e1da;
@@ -42,10 +42,10 @@
   --red-soft: rgba(200, 30, 58, 0.08);
   --red-border: rgba(200, 30, 58, 0.28);
 
-  /* 6. Trạng thái cân nhắc & ghi chú HR: Đồng Cân Nhắc */
-  --amber: #b45309;
-  --amber-soft: rgba(180, 83, 9, 0.095);
-  --amber-border: rgba(180, 83, 9, 0.26);
+  /* 6. Trạng thái cân nhắc & ghi chú HR: Đồng Cân Nhắc (đạt AA trên nền mềm) */
+  --amber: #9a4406;
+  --amber-soft: rgba(154, 68, 6, 0.09);
+  --amber-border: rgba(154, 68, 6, 0.28);
 
   /* Tín hiệu ngữ nghĩa phụ (chỉ dùng cho trạng thái đạt / thông tin, không làm màu nhấn thương hiệu) */
   --positive: #1f6f4a;
@@ -68,6 +68,11 @@
   --radius-md: 10px;
   --radius-lg: 14px;
 
+  /* Motion Tokens thống nhất toàn ứng dụng */
+  --dur-fast: 150ms;
+  --dur-med: 220ms;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+
   /* Đổ bóng: phẳng nhẹ cho thẻ tĩnh, nổi trọng lượng nhẹ (Antigravity float) cho Bento & lớp kính mờ */
   --bg-ambient-1: rgba(11, 92, 171, 0.055);
   --bg-ambient-2: rgba(180, 83, 9, 0.038);
@@ -89,8 +94,8 @@
   --bg-glass: rgba(27, 30, 35, 0.88);
 
   --text-main: #f3f4f6;
-  --text-soft: #a3aab7;
-  --text-muted: #78808f;
+  --text-soft: #adb4c2;
+  --text-muted: #969fae;
 
   --border-line: #2c313a;
   --border-strong: #3d4450;

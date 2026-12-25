@@ -43,6 +43,12 @@ def max_pdf_pages() -> int:
         return DEFAULT_MAX_OCR_PDF_PAGES
 
 
+def image_detail() -> str:
+    """Mức chi tiết ảnh gửi lên OpenAI Vision (`high`, `low` hoặc `auto`)."""
+    raw = os.environ.get("OCR_DETAIL", "high").strip().lower()
+    return raw if raw in {"high", "low", "auto"} else "high"
+
+
 def render_pdf_to_png_pages(content: bytes, *, max_pages: int | None = None) -> list[bytes]:
     """Render từng trang PDF sang ảnh PNG ngay trong RAM bằng `pypdfium2` (không cần cài Poppler ngoài)."""
     try:
@@ -102,7 +108,7 @@ def _transcribe_image_bytes(content: bytes, mime_type: str, *, page_hint: str = 
                         "type": "image_url",
                         "image_url": {
                             "url": f"data:{mime_type};base64,{b64_data}",
-                            "detail": "high",
+                            "detail": image_detail(),
                         },
                     },
                     {"type": "text", "text": instruction},

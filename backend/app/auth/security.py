@@ -16,6 +16,42 @@ import jwt
 
 logger = logging.getLogger("cv-jd-matcher")
 
+_redis_client = None
+_redis_init_done = False
+_redis_lock = threading.Lock()
+
+
+def _get_redis():
+    """Khởi tạo lười Redis client nếu `REDIS_URL` được cấu hình; trả về `None` để fallback RAM."""
+    global _redis_client, _redis_init_done
+    url = os.environ.get("REDIS_URL", "").strip()
+    if not url:
+        return None
+    if _redis_init_done:
+        return _redis_client
+    with _redis_lock:
+        if _redis_init_done:
+            return _redis_client
+        try:
+            import redis  # type: ignore[import-untyped]
+
+            client = redis.Redis.from_url(url, socket_connect_timeout=1.5, socket_timeout=1.5, decode_responses=True)
+            client.ping()
+            _redis_client = client
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Không kết nối được Redis (%s); fallback rate limit trong RAM.", exc)
+            _redis_client = None
+        _redis_init_done = True
+    return _redis_client
+
+
+def reset_redis_client() -> None:
+    """Đặt lại trạng thái kết nối Redis (dùng trong kiểm thử)."""
+    global _redis_client, _redis_init_done
+    with _redis_lock:
+        _redis_client = None
+        _redis_init_done = False
+
 ROLES = ("admin", "recruiter", "viewer")
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 128
@@ -240,13 +276,18 @@ def decode_login_2fa_token(token: str) -> tuple[str, str, int] | None:
     return sub, email, ver
 
 
-# ---- chặn đăng nhập sai nhiều lần (trong bộ nhớ, theo từng process) ----
+# ---- chặn đăng nhập sai nhiều lần (Redis sliding-window, fallback RAM theo từng process) ----
 class LoginThrottle:
-    def __init__(self, max_failures: int = 5, window_seconds: int = 900):
+    def __init__(self, max_failures: int = 5, window_seconds: int = 900, prefix: str = "login"):
         self.max_failures = max_failures
         self.window = window_seconds
+        self.prefix = prefix
         self._failures: dict[str, list[float]] = {}
         self._lock = threading.Lock()
+
+    def _redis_key(self, key: str) -> str:
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+        return f"cvm:throttle:{self.prefix}:{digest}"
 
     def _recent(self, key: str, now: float) -> list[float]:
         recent = [t for t in self._failures.get(key, []) if now - t < self.window]
@@ -257,6 +298,23 @@ class LoginThrottle:
         return recent
 
     def retry_after(self, key: str) -> int:
+        client = _get_redis()
+        if client is not None:
+            now_wall = time.time()
+            rkey = self._redis_key(key)
+            try:
+                client.zremrangebyscore(rkey, "-inf", now_wall - self.window)
+                count = int(client.zcard(rkey))
+                if count < self.max_failures:
+                    return 0
+                oldest = client.zrange(rkey, 0, 0, withscores=True)
+                if not oldest:
+                    return 0
+                oldest_ts = float(oldest[0][1])
+                return max(1, int(oldest_ts + self.window - now_wall) + 1)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Lỗi đọc Redis rate limit (%s); fallback RAM.", exc)
+
         now = time.monotonic()
         with self._lock:
             recent = self._recent(key, now)
@@ -265,6 +323,19 @@ class LoginThrottle:
             return max(1, int(recent[0] + self.window - now) + 1)
 
     def record_failure(self, key: str) -> None:
+        client = _get_redis()
+        if client is not None:
+            now_wall = time.time()
+            rkey = self._redis_key(key)
+            member = f"{now_wall}:{secrets.token_hex(4)}"
+            try:
+                client.zadd(rkey, {member: now_wall})
+                client.zremrangebyscore(rkey, "-inf", now_wall - self.window)
+                client.expire(rkey, self.window + 60)
+                return
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Lỗi ghi Redis rate limit (%s); fallback RAM.", exc)
+
         now = time.monotonic()
         with self._lock:
             if len(self._failures) > 10_000:
@@ -273,6 +344,12 @@ class LoginThrottle:
             self._failures.setdefault(key, []).append(now)
 
     def reset(self, key: str) -> None:
+        client = _get_redis()
+        if client is not None:
+            try:
+                client.delete(self._redis_key(key))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Lỗi xóa Redis rate limit (%s); tiếp tục xóa RAM.", exc)
         with self._lock:
             self._failures.pop(key, None)
 
@@ -287,14 +364,17 @@ def _env_int(name: str, default: int) -> int:
 login_throttle = LoginThrottle(
     max_failures=_env_int("LOGIN_MAX_FAILURES", 5),
     window_seconds=_env_int("LOGIN_LOCK_MINUTES", 15) * 60,
+    prefix="login",
 )
 register_throttle = LoginThrottle(
     max_failures=_env_int("REGISTER_MAX_PER_HOUR", 10),
     window_seconds=3600,
+    prefix="register",
 )
 email_throttle = LoginThrottle(
     max_failures=_env_int("EMAIL_ACTION_MAX_PER_15M", 5),
     window_seconds=900,
+    prefix="email",
 )
 
 

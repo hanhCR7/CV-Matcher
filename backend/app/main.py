@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import json
 import logging
 import os
+import time
+import uuid
 
 from dotenv import load_dotenv
 
 # Load .env variables before other imports/app initialization
 load_dotenv()
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .api.admin_routes import audit_router, router as users_router
@@ -56,6 +59,31 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
 )
+
+
+@app.middleware("http")
+async def _request_logging_middleware(request: Request, call_next):
+    """Gắn `X-Request-ID` và ghi log JSON có cấu trúc (độ trễ ms) cho các request API."""
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = round((time.perf_counter() - start) * 1000.0, 1)
+    response.headers["X-Request-ID"] = request_id
+    if request.url.path.startswith("/api/") and request.url.path != "/api/health":
+        logger.info(
+            json.dumps(
+                {
+                    "event": "http_request",
+                    "request_id": request_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status": response.status_code,
+                    "duration_ms": duration_ms,
+                },
+                ensure_ascii=False,
+            )
+        )
+    return response
 
 app.include_router(auth_router)
 app.include_router(users_router)

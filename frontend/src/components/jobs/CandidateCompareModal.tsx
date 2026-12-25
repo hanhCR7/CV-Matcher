@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   CANDIDATE_STATUS_LABEL,
   RATING_LABEL,
@@ -66,7 +67,7 @@ export function CandidateCompareModal({
     };
   }, [onClose]);
 
-  if (candidates.length < 2) return null;
+  if (candidates.length < 2 || typeof document === "undefined") return null;
 
   const maxOf = (vals: number[]) => {
     const max = Math.max(...vals);
@@ -81,20 +82,20 @@ export function CandidateCompareModal({
   const bestMatched = maxOf(candidates.map((c) => c.match.matched_skills.length));
   const totalReqSkills = job.parsed.required_skills.length;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label="So sánh ứng viên trực tiếp"
       data-testid="compare-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-2.5 backdrop-blur-[3px] sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-[2px] sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="overlay-glass flex max-h-[92vh] w-full max-w-6xl animate-fade-up flex-col overflow-hidden rounded-[14px] border border-line bg-panel">
+      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-[14px] border border-line bg-panel shadow-2xl">
         {/* Tiêu đề hộp thoại */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel px-5 py-3.5 sm:px-6">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-panel px-5 py-3.5 sm:px-6">
           <div>
             <h2 className="font-display text-lg font-bold tracking-tight text-ink">
               So sánh trực tiếp ({candidates.length} hồ sơ)
@@ -112,18 +113,18 @@ export function CandidateCompareModal({
           </Button>
         </div>
 
-        {/* Bảng ma trận đối chiếu (ưa tiên kỹ năng còn thiếu lên ngay dưới điểm tổng) */}
-        <div className="overflow-auto p-4 sm:p-6">
+        {/* Bảng ma trận đối chiếu */}
+        <div className="min-h-0 flex-1 overflow-auto px-4 pb-5 sm:px-6 sm:pb-6">
           <table className="w-full min-w-[660px] table-fixed border-collapse text-left text-sm">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-panel">
               <tr className="border-b border-line">
-                <th className="w-36 pb-3.5 pr-4 align-top text-[13px] font-semibold text-soft sm:w-44">
+                <th className="w-40 py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-soft sm:w-44">
                   Tiêu chí đối chiếu
                 </th>
                 {candidates.map((c) => {
                   const rank = rankOf.get(c.id);
                   return (
-                    <th key={c.id} className="px-3 pb-3.5 align-top">
+                    <th key={c.id} className="px-3 py-3.5 align-top">
                       <div className="flex items-start justify-between gap-2 rounded-[10px] border border-line bg-subtle/50 p-3">
                         <div className="min-w-0">
                           {showRank && rank != null && (
@@ -165,7 +166,7 @@ export function CandidateCompareModal({
             <tbody className="divide-y divide-line">
               {/* 1. Điểm tổng & Đề xuất */}
               <tr>
-                <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-soft">
+                <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-soft">
                   Điểm tổng & đề xuất
                 </td>
                 {candidates.map((c) => {
@@ -195,8 +196,8 @@ export function CandidateCompareModal({
               </tr>
 
               {/* 2. Kỹ năng bắt buộc còn thiếu (Đưa lên ngay hàng 2 để so lỗ hổng kỹ năng) */}
-              <tr className="bg-danger-soft/25">
-                <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-danger">
+              <tr className="bg-danger-soft/20">
+                <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-danger">
                   Kỹ năng bắt buộc thiếu
                 </td>
                 {candidates.map((c) => {
@@ -222,7 +223,7 @@ export function CandidateCompareModal({
 
               {/* 3. Kỹ năng bắt buộc đã khớp */}
               <tr>
-                <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-soft">
+                <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-soft">
                   Kỹ năng bắt buộc khớp
                 </td>
                 {candidates.map((c) => {
@@ -249,7 +250,7 @@ export function CandidateCompareModal({
 
               {/* 4. Kinh nghiệm */}
               <tr>
-                <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-soft">
+                <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-soft">
                   Kinh nghiệm
                 </td>
                 {candidates.map((c) => {
@@ -271,7 +272,7 @@ export function CandidateCompareModal({
 
               {/* 5. Điểm thành phần */}
               <tr>
-                <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-soft">
+                <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-soft">
                   Điểm thành phần
                 </td>
                 {candidates.map((c) => {
@@ -294,6 +295,14 @@ export function CandidateCompareModal({
                             {bestLlm !== null && llm === bestLlm ? " · Cao nhất" : ""}
                           </span>
                         </div>
+                        {c.match.preferred_skill_score != null && (
+                          <div className="flex items-center justify-between rounded-[8px] border border-line bg-subtle/45 px-2.5 py-1.5">
+                            <span className="text-soft">Kỹ năng ưu tiên</span>
+                            <span className={`font-bold tabular-nums ${scoreColorClass(c.match.preferred_skill_score).text}`}>
+                              {Math.round(c.match.preferred_skill_score)}%
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </td>
                   );
@@ -302,7 +311,7 @@ export function CandidateCompareModal({
 
               {/* 6. Điểm mạnh */}
               <tr>
-                <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-positive">
+                <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-positive">
                   Điểm mạnh
                 </td>
                 {candidates.map((c) => (
@@ -322,7 +331,7 @@ export function CandidateCompareModal({
 
               {/* 7. Điểm cần lưu ý */}
               <tr>
-                <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-danger">
+                <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-danger">
                   Điểm cần lưu ý
                 </td>
                 {candidates.map((c) => (
@@ -342,7 +351,7 @@ export function CandidateCompareModal({
 
               {/* 8. Học vấn & Ngoại ngữ */}
               <tr>
-                <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-soft">
+                <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-soft">
                   Học vấn & ngoại ngữ
                 </td>
                 {candidates.map((c) => (
@@ -372,7 +381,7 @@ export function CandidateCompareModal({
 
               {/* 9. Nhận xét tổng hợp của AI */}
               <tr>
-                <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-soft">
+                <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-soft">
                   Nhận xét tổng hợp
                 </td>
                 {candidates.map((c) => (
@@ -385,7 +394,7 @@ export function CandidateCompareModal({
               {/* 10. Ghi chú nội bộ HR */}
               {showRank && candidates.some((c) => c.recruiter_note) && (
                 <tr>
-                  <td className="py-3.5 pr-4 align-top text-[13px] font-semibold text-amber">
+                  <td className="py-3.5 pr-4 pl-2 align-top text-[13px] font-semibold text-amber">
                     Ghi chú nội bộ HR
                   </td>
                   {candidates.map((c) => (
@@ -399,6 +408,7 @@ export function CandidateCompareModal({
           </table>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

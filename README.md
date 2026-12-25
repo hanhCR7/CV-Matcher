@@ -17,7 +17,12 @@ Dự án sử dụng cơ chế **Chấm điểm Hybrid (Lai)** kết hợp giữ
 - 🌗 **Giao diện Web Next.js**: Hỗ trợ chế độ Sáng/Tối, phân quyền 3 vai trò — Quản trị viên (`admin`), Nhà tuyển dụng (`recruiter`) và Ứng viên (`viewer`), đăng nhập 2 bước (2FA OTP) hoặc Google, tìm kiếm, lọc và xếp hạng ứng viên theo mức độ phù hợp.
 - ⏳ **Upload CV bất đồng bộ (hàng đợi PostgreSQL)**: `POST /api/jobs/{id}/candidates` chỉ lưu file vào bảng `upload_jobs` rồi trả **HTTP 202** ngay; worker nền xử lý song song (`FOR UPDATE SKIP LOCKED`), tự thử lại lỗi tạm thời, tự khôi phục việc bị treo sau khi restart và giao diện hiển thị tiến độ theo thời gian thực.
 - 🛡️ **Chống Prompt Injection & cảnh báo lệch điểm**: CV/JD được coi là dữ liệu không tin cậy (bọc thẻ, loại ký tự ẩn, phát hiện câu lệnh tấn công). Hệ thống gắn cảnh báo cho HR khi nghi ngờ thao túng hoặc khi điểm Embedding và LLM chênh nhau bất thường (mặc định ≥ 35 điểm).
-- 📏 **Bộ đánh giá có nhãn**: 30 cặp CV–JD (`backend/eval/`) để kiểm chứng ngưỡng điểm, trọng số Embedding/LLM và ngưỡng khớp kỹ năng (`make eval`).
+- 📏 **Bộ đánh giá có nhãn**: 30 cặp CV–JD (`backend/eval/run_eval.py`) để kiểm chứng ngưỡng/trọng số (`make eval`) và 50 mẫu song ngữ kiểm chuẩn định lượng bộ lọc Prompt Injection (`backend/eval/eval_safety.py`).
+- ⚡ **Mở rộng v2 (tùy chọn qua biến môi trường)**:
+  - **Redis Rate Limiting** (`REDIS_URL`): đồng bộ giới hạn tốc độ giữa nhiều worker/replica (tự fallback RAM).
+  - **Object Storage S3/MinIO** (`S3_ENDPOINT_URL`, `S3_PUBLIC_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`): lưu & tải lại CV gốc qua presigned URL; bật MinIO cục bộ bằng `docker compose --profile storage up -d --build`.
+  - **Talent Pool chéo JD** (`GET /api/jobs/{id}/talent-pool`): gợi ý ứng viên tương đồng từ các vị trí khác bằng embedding + kỹ năng.
+  - **Tuân thủ BVDLCN & chi phí AI**: cờ `PII_MASKING_ENABLED`, `REQUIRE_UPLOAD_CONSENT` (Luật BVDLCN 91/2025/QH15), cấu hình `OCR_DETAIL` (`high`/`low`/`auto`), SSE tiến độ upload (`/uploads/stream`) và log JSON kèm `X-Request-ID`.
 - ⚡ **API RESTful mạnh mẽ**: Được xây dựng trên FastAPI, tự động sinh tài liệu tích hợp Swagger UI.
 - 🛡️ **Hoạt động Ngoại tuyến Linh hoạt (Offline Fallback)**: Tự động phát hiện và chuyển sang chế độ đối chiếu từ khóa chính xác khi máy chủ không có kết nối internet hoặc không đủ RAM để tải mô hình Embedding local.
 

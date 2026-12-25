@@ -13,7 +13,7 @@ import os
 from openai import OpenAI
 
 from ..core.models import ParsedCV, ParsedJob
-from ..matching import safety
+from ..matching import pii, safety
 
 _client: OpenAI | None = None
 _UNSET = object()
@@ -182,9 +182,10 @@ Quy tắc:
 
 
 def extract_cv(raw_text: str) -> ParsedCV:
+    safe_text = pii.mask_if_enabled(raw_text)
     data = _call_json(
         CV_SYSTEM_PROMPT + "\n\n" + safety.UNTRUSTED_NOTICE,
-        safety.wrap_untrusted(raw_text, label="cv"),
+        safety.wrap_untrusted(safe_text, label="cv"),
         max_completion_tokens=2000,
     )
     return ParsedCV.model_validate(data)

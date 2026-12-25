@@ -1,7 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { formatDate } from "@/lib/jobs";
+import { useState, type ReactNode } from "react";
+import { errorMessage, formatDate, getCandidateFileUrl } from "@/lib/jobs";
 import type { Candidate } from "@/lib/types";
 import { Alert, Button } from "@/components/ui";
 import { ChipList } from "./bits";
@@ -80,6 +80,21 @@ export function CandidateDetailPanel({
 }) {
   const p = candidate.parsed;
   const m = candidate.match;
+  const [fileBusy, setFileBusy] = useState(false);
+  const [fileError, setFileError] = useState("");
+
+  async function openOriginalFile() {
+    setFileBusy(true);
+    setFileError("");
+    try {
+      const res = await getCandidateFileUrl(candidate.id);
+      window.open(res.url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setFileError(errorMessage(err));
+    } finally {
+      setFileBusy(false);
+    }
+  }
 
   return (
     <div className="mt-4 animate-fade-up border-t border-line pt-4">
@@ -141,7 +156,24 @@ export function CandidateDetailPanel({
               <dt className="text-soft">Địa điểm</dt>
               <dd className="text-ink">{p.location || "—"}</dd>
               <dt className="text-soft">Tệp CV</dt>
-              <dd className="break-all text-soft">{candidate.filename}</dd>
+              <dd className="break-all text-soft">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>{candidate.filename}</span>
+                  {candidate.storage_key && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      small
+                      disabled={fileBusy}
+                      data-testid="open-original-cv-btn"
+                      onClick={openOriginalFile}
+                    >
+                      {fileBusy ? "Đang mở…" : "Xem / tải CV gốc"}
+                    </Button>
+                  )}
+                </div>
+                {fileError && <p className="mt-1 text-xs text-danger">{fileError}</p>}
+              </dd>
               <dt className="text-soft">Ngày nộp</dt>
               <dd className="tabular-nums text-ink">{formatDate(candidate.created_at)}</dd>
             </dl>
@@ -150,6 +182,22 @@ export function CandidateDetailPanel({
           <Section title="Toàn bộ kỹ năng trích xuất từ CV">
             {p.skills.length ? <ChipList items={p.skills} /> : muted}
           </Section>
+
+          {(m.preferred_skill_score != null || (m.preferred_matched_skills?.length ?? 0) > 0) && (
+            <Section
+              title={
+                m.preferred_skill_score != null
+                  ? `Kỹ năng ưu tiên đã khớp (${Math.round(m.preferred_skill_score)}%)`
+                  : "Kỹ năng ưu tiên đã khớp"
+              }
+            >
+              {(m.preferred_matched_skills?.length ?? 0) > 0 ? (
+                <ChipList items={m.preferred_matched_skills ?? []} tone="accent" icon="check" />
+              ) : (
+                <p className="text-[13px] text-soft">Chưa khớp kỹ năng ưu tiên nào của JD.</p>
+              )}
+            </Section>
+          )}
 
           <Section title="Học vấn">
             {p.education.length ? (

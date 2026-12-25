@@ -63,7 +63,10 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
         recruiter_note TEXT NOT NULL DEFAULT '',
         interview_guide_json JSONB,
         last_notified_status TEXT,
-        last_notified_at TIMESTAMPTZ
+        last_notified_at TIMESTAMPTZ,
+        storage_key TEXT,
+        consent_at TIMESTAMPTZ,
+        embedding_json JSONB
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_candidates_job_id ON candidates(job_id)",
@@ -71,6 +74,9 @@ SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_candidates_job_status ON candidates(job_id, status)",
     "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS last_notified_status TEXT",
     "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS last_notified_at TIMESTAMPTZ",
+    "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS storage_key TEXT",
+    "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ",
+    "ALTER TABLE candidates ADD COLUMN IF NOT EXISTS embedding_json JSONB",
     """
     CREATE TABLE IF NOT EXISTS audit_logs (
         id TEXT PRIMARY KEY,
@@ -243,13 +249,20 @@ def add_candidate(
     parsed: ParsedCV,
     match: MatchResult,
     owner_id: str | None = None,
+    *,
+    storage_key: str | None = None,
+    consent_at: datetime | None = None,
+    embedding: list[float] | None = None,
 ) -> CandidateOut:
     cand_id = str(uuid.uuid4())
     created_at = _now()
     with get_conn() as conn:
         row = conn.execute(
-            """INSERT INTO candidates (id, job_id, filename, parsed_json, match_json, created_at, owner_id)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """INSERT INTO candidates (
+                   id, job_id, filename, parsed_json, match_json, created_at, owner_id,
+                   storage_key, consent_at, embedding_json
+               )
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                RETURNING *, (SELECT u.email FROM users u WHERE u.id = candidates.owner_id) AS owner_email""",
             (
                 cand_id,
@@ -259,10 +272,44 @@ def add_candidate(
                 Jsonb(match.model_dump(mode="json")),
                 created_at,
                 owner_id,
+                storage_key,
+                consent_at,
+                Jsonb(embedding) if embedding is not None else None,
             ),
         ).fetchone()
     assert row is not None
     return _row_to_candidate(row)
+
+
+def set_candidate_storage_key(candidate_id: str, storage_key: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE candidates SET storage_key = %s WHERE id = %s",
+            (storage_key, candidate_id),
+        )
+
+
+def list_candidate_embeddings(*, owner_id: str | None = None) -> dict[str, list[float]]:
+    """Đọc vector embedding đã lưu sẵn của các ứng viên thuộc phạm vi quản lý."""
+    with get_conn() as conn:
+        if owner_id is None:
+            rows = conn.execute(
+                "SELECT id, embedding_json FROM candidates WHERE embedding_json IS NOT NULL"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT c.id, c.embedding_json
+                   FROM candidates c
+                   JOIN jobs j ON j.id = c.job_id
+                   WHERE j.owner_id = %s AND c.embedding_json IS NOT NULL""",
+                (owner_id,),
+            ).fetchall()
+    out: dict[str, list[float]] = {}
+    for r in rows:
+        raw = r["embedding_json"]
+        if isinstance(raw, list):
+            out[r["id"]] = raw
+    return out
 
 
 def list_candidates(job_id: str, owner_id: str | None = None) -> list[CandidateOut]:
@@ -477,6 +524,8 @@ def _row_to_candidate(
     last_notified_status = row.get("last_notified_status") or None
     raw_notified_at = row.get("last_notified_at")
     last_notified_at = _as_datetime(raw_notified_at) if raw_notified_at else None
+    raw_consent_at = row.get("consent_at")
+    consent_at = _as_datetime(raw_consent_at) if raw_consent_at else None
     return CandidateOut(
         id=row["id"],
         job_id=row["job_id"],
@@ -491,4 +540,6 @@ def _row_to_candidate(
         contact_email=contact_email,
         last_notified_status=last_notified_status,
         last_notified_at=last_notified_at,
+        storage_key=row.get("storage_key") or None,
+        consent_at=consent_at,
     )

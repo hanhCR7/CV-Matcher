@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi.responses import StreamingResponse
 
 from ..auth import user_store
 from ..candidate import exporter, interview
@@ -13,7 +16,9 @@ from ..core.models import (
     AutoTriageRequest,
     AutoTriageResponse,
     BatchEmailFailure,
+    CandidateFileUrlOut,
     CandidateOut,
+    TalentPoolMatch,
     UpdateCandidateRequest,
     UploadError,
     UploadJobOut,
@@ -26,7 +31,8 @@ from ..core.permissions import (
     get_current_user,
     require_writer,
 )
-from ..job import queue as upload_queue, storage
+from ..job import object_storage, queue as upload_queue, storage
+from ..matching import pii, talent_pool
 
 logger = logging.getLogger("cv-jd-matcher")
 
@@ -38,6 +44,7 @@ def upload_candidates(
     job_id: str,
     response: Response,
     files: list[UploadFile] = File(...),
+    consent_accepted: bool = Form(default=True),
     user: user_store.User = Depends(get_current_user),
 ):
     """Nhận CV vào hàng đợi xử lý nền (HTTP 202); client polling `GET /api/jobs/{id}/uploads`.
@@ -47,6 +54,11 @@ def upload_candidates(
     job = storage.get_job(job_id)
     if job is None:
         raise HTTPException(404, "Không tìm thấy job.")
+    if pii.is_consent_required() and not consent_accepted:
+        raise HTTPException(
+            400,
+            "Vui lòng xác nhận đồng ý xử lý dữ liệu cá nhân bằng AI trước khi nộp CV.",
+        )
     # Mọi tài khoản đã đăng nhập đều được nộp CV; chủ job / admin xem và xóa được tất cả,
     # người khác chỉ xem và xóa được CV do chính mình tải lên.
 
@@ -93,6 +105,31 @@ def list_job_uploads(job_id: str, user: user_store.User = Depends(get_current_us
     if can_modify_job(user, job):
         return upload_queue.list_uploads(job_id)
     return upload_queue.list_uploads(job_id, owner_id=user.id)
+
+
+@router.get("/api/jobs/{job_id}/uploads/stream")
+async def stream_job_uploads(job_id: str, user: user_store.User = Depends(get_current_user)):
+    """Luồng Server-Sent Events (SSE) đẩy tiến độ hàng đợi upload CV theo thời gian thực."""
+    job = storage.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Không tìm thấy job.")
+    owner_scope = None if can_modify_job(user, job) else user.id
+
+    async def _event_gen():
+        for _ in range(200):  # tối đa ~5 phút (200 * 1.5s)
+            items = upload_queue.list_uploads(job_id, owner_id=owner_scope)
+            payload = [u.model_dump(mode="json") for u in items]
+            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            if not items or all(u.status in (upload_queue.DONE, upload_queue.FAILED) for u in items):
+                yield "event: done\ndata: {}\n\n"
+                return
+            await asyncio.sleep(1.5)
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/api/uploads/{upload_id}", response_model=UploadJobOut)
@@ -425,6 +462,54 @@ def create_candidate_interview_guide(
     return updated
 
 
+@router.get("/api/candidates/{candidate_id}/file", response_model=CandidateFileUrlOut)
+def get_candidate_original_file(
+    candidate_id: str,
+    expires_in: int = Query(default=300, ge=30, le=3600),
+    user: user_store.User = Depends(get_current_user),
+):
+    """Cấp presigned URL tạm thời để tải/xem lại tệp CV gốc trên S3/MinIO."""
+    cand = storage.get_candidate(candidate_id)
+    job = storage.get_job(cand.job_id) if cand else None
+    if cand is None or job is None:
+        raise HTTPException(404, "Không tìm thấy ứng viên.")
+    ensure_can_modify_candidate(user, job, cand)
+    if not object_storage.is_enabled():
+        raise HTTPException(503, "Chưa cấu hình kho lưu trữ tệp CV gốc (S3/MinIO).")
+    if not cand.storage_key:
+        raise HTTPException(404, "Hồ sơ này chưa có tệp CV gốc trên kho lưu trữ.")
+    url = object_storage.presigned_get_url(cand.storage_key, expires_seconds=expires_in)
+    if not url:
+        raise HTTPException(502, "Không tạo được đường dẫn tải tệp CV gốc.")
+    return CandidateFileUrlOut(url=url, filename=cand.filename, expires_in=expires_in)
+
+
+@router.get("/api/jobs/{job_id}/talent-pool", response_model=list[TalentPoolMatch])
+def get_job_talent_pool(
+    job_id: str,
+    limit: int = Query(default=10, ge=1, le=50),
+    min_score: float = Query(default=0.0, ge=0.0, le=100.0),
+    user: user_store.User = Depends(require_writer),
+):
+    """Gợi ý ứng viên tiềm năng từ các vị trí tuyển dụng khác dựa trên vector embedding & kỹ năng."""
+    job = storage.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Không tìm thấy job.")
+    ensure_can_modify_job(user, job)
+    owner_scope = None if user.role == "admin" else user.id
+    grouped = storage.list_candidates_by_managed_jobs(owner_id=owner_scope)
+    all_candidates = [c for group in grouped.values() for c in group]
+    vectors = storage.list_candidate_embeddings(owner_id=owner_scope)
+    return talent_pool.rank_talent_pool(
+        job.parsed,
+        all_candidates,
+        exclude_job_id=job_id,
+        candidate_vectors=vectors,
+        top_k=limit,
+        min_score=min_score,
+    )
+
+
 @router.delete("/api/candidates/{candidate_id}")
 def remove_candidate(candidate_id: str, user: user_store.User = Depends(get_current_user)):
     cand = storage.get_candidate(candidate_id)
@@ -432,5 +517,7 @@ def remove_candidate(candidate_id: str, user: user_store.User = Depends(get_curr
     if cand is None or job is None:
         raise HTTPException(404, "Không tìm thấy ứng viên.")
     ensure_can_modify_candidate(user, job, cand)
+    if cand.storage_key and object_storage.is_enabled():
+        object_storage.delete_object(cand.storage_key)
     storage.delete_candidate(candidate_id)
     return {"ok": True}

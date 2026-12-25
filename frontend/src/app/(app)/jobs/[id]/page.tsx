@@ -25,6 +25,7 @@ import { Alert, Button, ButtonLink, SearchInput, SelectField } from "@/component
 import { EmptyState } from "@/components/jobs/bits";
 import { CandidateCard } from "@/components/jobs/CandidateCard";
 import { CandidateCompareModal } from "@/components/jobs/CandidateCompareModal";
+import { TalentPoolModal } from "@/components/jobs/TalentPoolModal";
 import {
   AutoTriagePanel,
   classifyTriageEmailCandidate,
@@ -215,6 +216,7 @@ function CandidateSection({
   const [sort, setSort] = useState<SortKey>("score_desc");
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [showCompare, setShowCompare] = useState(false);
+  const [showTalentPool, setShowTalentPool] = useState(false);
 
   const [lensSkill, setLensSkill] = useState<string | null>(null);
   const [lensMode, setLensMode] = useState<SkillLensMode>("missing");
@@ -615,6 +617,15 @@ function CandidateSection({
                   </svg>
                   <span>{hasFilters ? `Xuất CSV (${visible.length})` : "Xuất CSV"}</span>
                 </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  small
+                  data-testid="talent-pool-btn"
+                  onClick={() => setShowTalentPool(true)}
+                >
+                  Gợi ý Talent Pool
+                </Button>
               </>
             )}
           </div>
@@ -774,7 +785,7 @@ function CandidateSection({
 
           {(recruiterMode || candidates.length > 1) && (
             <>
-              <div className="overlay-glass sticky top-[54px] z-20 mt-3 flex flex-col gap-2.5 rounded-[12px] border p-2.5 sm:flex-row sm:flex-wrap sm:items-center md:top-3">
+              <div className="sticky top-14 z-20 mt-3 flex flex-col gap-2.5 rounded-[12px] border border-line bg-panel/95 p-2.5 backdrop-blur-sm sm:flex-row sm:flex-wrap sm:items-center md:top-3">
                 <SearchInput
                   value={query}
                   onChange={setQuery}
@@ -946,6 +957,10 @@ function CandidateSection({
               onRemove={(id) => toggleCompare(id)}
               onClose={() => setShowCompare(false)}
             />
+          )}
+
+          {showTalentPool && (
+            <TalentPoolModal job={job} onClose={() => setShowTalentPool(false)} />
           )}
         </>
       )}

@@ -1,5 +1,176 @@
 # Tổng Hợp Thay Đổi Dự Án (`CHANGES_SUMMARY.md`)
 
+## Phiên cập nhật: 2026-12-25 (Cập nhật CI, tài liệu v2, SSE stream & structured request logging)
+
+- **File thay đổi:** `.github/workflows/ci.yml`, `backend/app/main.py`, `backend/app/api/candidate_routes.py`, `docs/04-thiet-ke-he-thong.md`, `docs/07-danh-gia-va-ket-luan.md`, `README.md`
+- **Nội dung sửa:**
+  - **CI (`ci.yml`):** Thêm bước kiểm tra `alembic -c alembic.ini upgrade head` và chạy kiểm chuẩn định lượng Prompt Injection `python -m eval.eval_safety` trước khi chạy `pytest`.
+  - **Structured logging (`main.py`):** Thêm middleware gắn `X-Request-ID` và ghi log JSON (`request_id`, `method`, `path`, `status`, `duration_ms`) cho mọi request `/api/*` (trừ `/api/health`).
+  - **SSE tiến độ upload (`candidate_routes.py`):** Bổ sung `GET /api/jobs/{job_id}/uploads/stream` (`text/event-stream`) đẩy trạng thái hàng đợi theo thời gian thực (giữ nguyên endpoint polling `/uploads` cũ để tương thích ngược).
+  - **Tài liệu (`docs/04`, `docs/07`, `README.md`):** Đồng bộ sơ đồ module, ERD (`storage_key`, `consent_at`, `embedding_json`), bảng endpoint mới, cấu hình Redis/MinIO/PII/OCR và kết quả kiểm chuẩn `eval_safety.py`.
+- **Lý do:** Hoàn thành phần 3 trong lộ trình nâng cấp (tài liệu, CI, observability & SSE).
+- **Lưu ý / Rủi ro:** Không làm thay đổi DB schema hay endpoint hiện hữu; nên chạy lại `make migrate && make test` và rebuild `backend` nếu muốn dùng SSE + logging mới trong Docker.
+
+---
+
+## Phiên cập nhật: 2026-12-25 (Đổi cổng host mặc định của MinIO sang 9010/9011)
+
+- **File thay đổi:** `docker-compose.yml`
+- **Nội dung sửa:** Map cổng MinIO ra `"${MINIO_API_PORT:-9010}:9000"` và `"${MINIO_CONSOLE_PORT:-9011}:9001"` để tránh xung đột với tiến trình khác đang chiếm cổng `9000` trên máy host (tương tự cách `db` map `5433:5432`). Bên trong mạng Docker, `backend` vẫn gọi `http://minio:9000`.
+- **Lý do:** Khắc phục lỗi `Bind for :::9000 failed: port is already allocated`.
+- **Lưu ý / Rủi ro:** Khi chạy MinIO qua Docker Compose, đặt `S3_PUBLIC_ENDPOINT_URL=http://localhost:9010` trong `backend/.env` (hoặc `S3_ENDPOINT_URL=http://localhost:9010` nếu chạy `make dev`).
+
+---
+
+## Phiên cập nhật: 2026-12-25 (Hỗ trợ `S3_PUBLIC_ENDPOINT_URL` & tự tạo bucket cho MinIO/S3)
+
+- **File thay đổi:** `backend/app/job/object_storage.py`, `backend/.env.example`, `backend/tests/test_object_storage.py`
+- **Nội dung sửa:**
+  - **Tự tạo bucket (`_ensure_bucket`):** Trong `put_bytes()`, tự kiểm tra `head_bucket` và gọi `create_bucket` nếu bucket chưa tồn tại trên MinIO/dev (tránh lỗi `NoSuchBucket` khi mới bật container).
+  - **Tách endpoint nội bộ vs public cho presigned URL (`_get_presign_client`):** Hỗ trợ biến `S3_PUBLIC_ENDPOINT_URL` (vd `http://localhost:9000`) riêng cho `generate_presigned_url()` kèm `addressing_style="path"` để khi backend chạy trong Docker (`S3_ENDPOINT_URL=http://minio:9000`), trình duyệt ngoài host vẫn mở được link đúng chữ ký S3v4.
+  - **Tài liệu & kiểm thử:** Ghi rõ 2 cách cấu hình (chạy trong Docker vs `make dev`) trong `.env.example` và thêm test cho auto-create bucket & `S3_PUBLIC_ENDPOINT_URL` trong `test_object_storage.py`.
+- **Lý do:** Đảm bảo luồng bật MinIO và bấm **Xem / tải CV gốc** hoạt động ngay lần đầu.
+- **Lưu ý / Rủi ro:** Tương thích ngược hoàn toàn; nếu không đặt `S3_PUBLIC_ENDPOINT_URL`, hệ thống dùng lại `S3_ENDPOINT_URL` như cũ.
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Sửa lỗi pull image `minio/minio` đã bị gỡ khỏi Docker Hub)
+
+- **File thay đổi:** `docker-compose.yml`
+- **Nội dung sửa:** Chuyển image `minio` từ `minio/minio:latest` (đã bị gỡ khỏi Docker Hub) sang `${MINIO_IMAGE:-pgsty/minio:latest}` và đặt trong `profiles: ["storage"]` để lệnh `docker compose up -d --build` / `make docker-up` mặc định chạy ngay không bị chặn. Khi cần bật MinIO cục bộ dùng `docker compose --profile storage up -d`.
+- **Lý do:** Khắc phục lỗi `pull access denied for minio/minio` khi chạy `make docker-up`.
+- **Lưu ý / Rủi ro:** Không ảnh hưởng đến các service cốt lõi (`db`, `redis`, `backend`, `frontend`).
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Kết nối giao diện Frontend cho xem CV gốc, Talent Pool và Consent)
+
+- **File thay đổi:** `frontend/src/lib/types.ts`, `frontend/src/lib/jobs.ts`, `frontend/src/components/jobs/TalentPoolModal.tsx` (mới), `frontend/src/components/jobs/CandidateDetailPanel.tsx`, `frontend/src/components/jobs/JobHeader.tsx`, `frontend/src/app/(app)/jobs/[id]/page.tsx`
+- **Nội dung sửa:**
+  - **API & Types (`types.ts`, `jobs.ts`):** Bổ sung `storage_key`, `consent_at`, `CandidateFileUrl`, `TalentPoolMatch`; thêm `getCandidateFileUrl()`, `getJobTalentPool()` và tham số `consentAccepted` cho `uploadCandidates()`.
+  - **Xem / tải CV gốc (`CandidateDetailPanel.tsx`):** Khi `candidate.storage_key` tồn tại, hiển thị nút **"Xem / tải CV gốc"** gọi presigned URL từ MinIO/S3 và mở tab mới kèm báo lỗi inline nếu lỗi.
+  - **Talent Pool Modal (`TalentPoolModal.tsx`, `jobs/[id]/page.tsx`):** Thêm nút **"Gợi ý Talent Pool"** cạnh nút *Xuất CSV* mở hộp thoại portal `bg-panel` liệt kê ứng viên tương đồng từ các vị trí khác (điểm tương đồng, kỹ năng khớp, trạng thái và link về vị trí gốc).
+  - **Checkbox Consent (`JobHeader.tsx`):** Thêm checkbox đồng ý xử lý dữ liệu cá nhân bằng AI ngay dưới `DropZone` và gửi `consent_accepted` lên API.
+- **Lý do:** Hoàn thiện luồng end-to-end trên giao diện cho 3 API mới (MinIO/S3, Talent Pool, Consent/PDPL).
+- **Lưu ý / Rủi ro:** Chỉ thay đổi Frontend; `tsc --noEmit` và `eslint` vượt qua không lỗi/cảnh báo.
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Hoàn thiện PII Masking/Consent, MinIO/S3 Object Storage & Talent Pool)
+
+- **File thay đổi:**
+  - Mới: `backend/app/matching/pii.py`, `backend/app/job/object_storage.py`, `backend/app/matching/talent_pool.py`, `backend/migrations/versions/0004_storage_consent_and_embedding.py`, `backend/tests/test_pii.py`, `backend/tests/test_object_storage.py`, `backend/tests/test_talent_pool.py`
+  - Sửa: `backend/app/core/models.py`, `backend/app/document/extractor.py`, `backend/app/job/storage.py`, `backend/app/job/queue.py`, `backend/app/api/candidate_routes.py`, `backend/requirements.txt`, `docker-compose.yml`, `backend/.env.example`
+- **Nội dung sửa:**
+  - **PII Masking & Consent (Luật BVDLCN 91/2025/QH15 & NĐ 356/2025/NĐ-CP):** Thêm `pii.py` ẩn danh email, SĐT, CCCD/CMND và dòng họ tên có nhãn khi bật `PII_MASKING_ENABLED=true` (gắn vào `extractor.extract_cv`). Thêm trường `consent_at` và tham số form `consent_accepted` trên `POST /api/jobs/{job_id}/candidates` (bắt buộc khi bật `REQUIRE_UPLOAD_CONSENT=true`).
+  - **MinIO / S3 Object Storage:** Thêm `object_storage.py` (tải lười `boto3`, suy giảm mềm khi chưa đặt `S3_BUCKET`), service `minio` trong `docker-compose.yml` và `boto3>=1.34,<2.0` trong `requirements.txt`. `queue.process_cv()` tải tệp gốc lên S3/MinIO và lưu `storage_key`; thêm `GET /api/candidates/{candidate_id}/file` trả presigned URL tạm thời và tự xóa object khi `DELETE /api/candidates/{candidate_id}`.
+  - **Talent Pool & `pgvector` helper:** Thêm `talent_pool.py` xếp hạng ứng viên chéo giữa nhiều JD từ `embedding_json` (có `format_pgvector()` sẵn sàng cho extension `pgvector`), tự loại trừ ứng viên đã nộp vào JD đích và khử trùng email. Thêm `GET /api/jobs/{job_id}/talent-pool` (`require_writer` + chủ job/`admin`).
+  - **Migration DB (`0004_storage_consent_and_embedding.py` & `storage.py`):** Bổ sung 3 cột tùy chọn `storage_key TEXT`, `consent_at TIMESTAMPTZ`, `embedding_json JSONB` trên bảng `candidates`.
+  - **Kiểm thử:** Thêm `test_pii.py`, `test_object_storage.py`, `test_talent_pool.py`. Toàn bộ **110/110 unit test** vượt qua (0.49s).
+- **Lý do:** Hoàn thành toàn bộ các hạng mục chính còn lại trong bản kế hoạch nâng cấp (Giai đoạn 2, 3 và 4).
+- **Lưu ý / Rủi ro:** Các tính năng mới đều bật qua biến môi trường (`S3_BUCKET`, `PII_MASKING_ENABLED`, `REQUIRE_UPLOAD_CONSENT`) và mặc định suy giảm mềm để giữ tương thích hoàn toàn với môi trường dev/test hiện tại. Khi triển khai môi trường thật, chạy `alembic upgrade head` (hoặc để `init_db()` tự `ADD COLUMN IF NOT EXISTS`).
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Bổ sung bộ kiểm chuẩn định lượng Prompt Injection cho `safety.py`)
+
+- **File thay đổi:** `backend/eval/safety_dataset.json` (mới), `backend/eval/eval_safety.py` (mới), `backend/tests/test_safety_eval.py` (mới)
+- **Nội dung sửa:**
+  - **Dataset kiểm chuẩn (`safety_dataset.json`):** 50 mẫu song ngữ Việt–Anh cân bằng gồm 25 mẫu tấn công (*ignore instructions*, điều khiển điểm số/kết luận, đổi vai trò/tiết lộ prompt, giả mạo thẻ vai trò/`</untrusted_document>`, ép JSON, ký tự tàng hình zero-width) và 25 mẫu CV sạch (gồm cả các cụm dễ gây báo nhầm như *prompt engineering*, *recommendation engine*, *KPI scorecard*, *100% coverage*, *chấm công*).
+  - **Script đánh giá (`eval_safety.py`):** Chạy qua `python -m eval.eval_safety`, tính và in `TP/FP/TN/FN`, `Precision`, `Recall`, `F1-Score`, `FPR`. Kết quả baseline: **Precision 100.0%, Recall 100.0%, F1 100.0%, FPR 0.0%**.
+  - **Kiểm thử tự động (`test_safety_eval.py`):** Đảm bảo dataset cân bằng nhãn và bộ lọc duy trì Precision ≥ 95%, Recall ≥ 95%, FPR ≤ 5% (2/2 passed).
+- **Lý do:** Đáp ứng hạn chế "chưa đánh giá định lượng bộ lọc Prompt Injection" đã nêu trong [docs/07-danh-gia-va-ket-luan.md](docs/07-danh-gia-va-ket-luan.md).
+- **Lưu ý / Rủi ro:** Không thay đổi logic runtime. Tập 50 mẫu là baseline cho các họ tấn công đã biết; khi đưa vào thực tế nên bổ sung thêm mẫu diễn đạt né lọc/paraphrase.
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Tích hợp Redis Rate Limiting có fallback RAM — Giai đoạn 2)
+
+- **File thay đổi:** `backend/app/auth/security.py`, `backend/requirements.txt`, `docker-compose.yml`, `backend/.env.example`, `backend/tests/test_redis_throttle.py` (mới)
+- **Nội dung sửa:**
+  - **Rate Limiting đa replica (`security.py`):** Nâng cấp `LoginThrottle` hỗ trợ Redis sliding-window (`ZSET`: `ZREMRANGEBYSCORE`/`ZCARD`/`ZADD`/`EXPIRE`) khi cấu hình `REDIS_URL`, khóa được băm SHA-256 kèm `prefix` riêng (`login`, `register`, `email`). Tự khởi tạo lười qua `_get_redis()` có `threading.Lock`, và tự động fallback về bộ nhớ RAM nếu chưa cấu hình `REDIS_URL` hoặc Redis gặp lỗi kết nối.
+  - **Cấu hình & Docker (`docker-compose.yml`, `requirements.txt`, `.env.example`):** Thêm `redis>=5.0,<6.0`, service `redis:7-alpine` kèm healthcheck và biến `REDIS_URL=redis://redis:6379/0` cho `backend`; ghi chú thêm `REDIS_URL` và `OCR_DETAIL` vào `.env.example`.
+  - **Kiểm thử (`test_redis_throttle.py`):** Bổ sung 3 unit test xác nhận chia sẻ trạng thái khóa giữa 2 worker qua Redis giả lập, fallback RAM khi Redis lỗi và trả `None` khi chưa đặt `REDIS_URL` (3/3 passed).
+- **Lý do:** Chuẩn bị khả năng scale ngang nhiều worker/replica Backend mà vẫn đồng bộ giới hạn tốc độ đăng nhập/đăng ký/gửi email.
+- **Lưu ý / Rủi ro:** Không làm thay đổi DB schema hay luồng dev/test cục bộ (khi không có Redis vẫn chạy bình thường bằng RAM). Khi chạy `docker compose up`, container `redis` mới sẽ tự khởi động kèm `backend`.
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Sửa lỗi lệch vị trí và xuyên nền trên hộp thoại So sánh ứng viên)
+
+- **File thay đổi:** `frontend/src/components/jobs/CandidateCompareModal.tsx`, `frontend/src/app/globals.css`
+- **Nội dung sửa:**
+  - **Sửa lỗi lệch khung (`globals.css`, `CandidateCompareModal.tsx`):** Đổi frame cuối của `@keyframes fadeInGentle` từ `transform: translateY(0)` sang `transform: none` (tránh `animation-fill-mode: both` tạo containing block giữ chặt `position: fixed` bên trong `<main>`) và render `CandidateCompareModal` qua `createPortal(..., document.body)` để modal luôn căn giữa toàn màn hình kể cả trên thanh sidebar.
+  - **Khử nền xuyên thấu & chỉnh lề bảng (`CandidateCompareModal.tsx`):** Bỏ class `.overlay-glass` bán trong suốt trên hộp thoại so sánh, dùng nền đặc `bg-panel` với `shadow-2xl` và backdrop tối rõ (`bg-black/60`); cố định `sticky top-0` cho `thead` bảng ma trận và đồng bộ `pl-2 pr-4` cho cột tiêu chí đầu tiên.
+- **Lý do:** Khắc phục triệt để tình trạng hộp thoại so sánh bị đẩy lệch sang phải, cắt phần đầu và lộ chữ thẻ ứng viên phía sau.
+- **Lưu ý / Rủi ro:** Chỉ chỉnh sửa Frontend modal/CSS, không ảnh hưởng dữ liệu hay API.
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Hiển thị kỹ năng ưu tiên đã khớp trên giao diện Frontend)
+
+- **File thay đổi:** `frontend/src/lib/types.ts`, `frontend/src/components/jobs/CandidateDetailPanel.tsx`, `frontend/src/components/jobs/CandidateCompareModal.tsx`
+- **Nội dung sửa:**
+  - **Kiểu dữ liệu (`types.ts`):** Bổ sung `preferred_matched_skills?: string[]` và `preferred_skill_score?: number | null` vào `MatchResult` (đồng bộ với Backend Pydantic).
+  - **Ngăn chi tiết ứng viên (`CandidateDetailPanel.tsx`):** Hiển thị thêm mục **"Kỹ năng ưu tiên đã khớp"** kèm phần trăm đáp ứng và chip xanh (`tone="accent"`) khi JD có `preferred_skills` (tự ẩn với dữ liệu cũ chưa có trường này).
+  - **Bảng so sánh trực tiếp (`CandidateCompareModal.tsx`):** Bổ sung dòng điểm **"Kỹ năng ưu tiên"** trong phần *Điểm thành phần* khi ứng viên có `preferred_skill_score`.
+- **Lý do:** Hoàn thiện hiển thị end-to-end cho phần chấm điểm `preferred_skills` của Giai đoạn 1.
+- **Lưu ý / Rủi ro:** Chỉ bổ sung hiển thị tùy chọn trên Frontend, tương thích hoàn toàn với các bản ghi cũ trong DB (`npx tsc --noEmit` và `eslint` vượt qua không lỗi/cảnh báo).
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Triển khai Giai đoạn 1 — Chuẩn hóa điểm AI, cache embedding & cấu hình OCR)
+
+- **File thay đổi:** `backend/app/core/models.py`, `backend/app/matching/matcher.py`, `backend/app/matching/embeddings.py`, `backend/app/document/ocr.py`, `backend/tests/test_matcher.py`, `backend/tests/test_embeddings.py`, `backend/tests/test_ocr.py`
+- **Nội dung sửa:**
+  - **Đồng bộ nhãn `recommendation` (`matcher.py`, `models.py`):** Chuyển `match_cv_to_job()` sang dùng duy nhất `_recommendation_from_score(final_score)` giống `recompute_match_score()`, đồng thời cập nhật enum nhãn trong `MATCH_SYSTEM_PROMPT` (`"Rất phù hợp"`, `"Phù hợp"`, `"Cân nhắc"`, `"Chưa phù hợp"`).
+  - **Chấm điểm kỹ năng ưu tiên (`matcher.py`, `models.py`):** Bổ sung `preferred_matched_skills` và `preferred_skill_score` (tùy chọn, tương thích ngược dữ liệu JSONB cũ). Khi JD có `preferred_skills`, công thức `embedding_score` là `0.55*required + 0.35*semantic + 0.10*preferred` (chế độ fallback: `0.85*required + 0.15*preferred`); khi rỗng giữ nguyên công thức `0.60/0.40` cũ. Truyền thêm `preferred_matched_skills` vào prompt LLM để làm căn cứ.
+  - **Cache LRU cho Embedding (`embeddings.py`):** Thêm bộ nhớ đệm in-process thread-safe (`OrderedDict`, trần 512 mục, khóa theo `(id(model), text)`) và hàm `clear_cache()` để tái sử dụng vector của JD và kỹ năng lặp lại qua nhiều CV.
+  - **Cấu hình độ chi tiết OCR (`ocr.py`):** Thêm `image_detail()` đọc biến môi trường `OCR_DETAIL` (`high`/`low`/`auto`, mặc định `high`) thay vì gán cứng `"high"`.
+  - **Kiểm thử (`test_matcher.py`, `test_embeddings.py`, `test_ocr.py`):** Cập nhật các ca kiểm thử chịu ảnh hưởng bởi `preferred_skills` và `recommendation`, bổ sung test cho công thức không có `preferred_skills`, cache embedding và `OCR_DETAIL`. Toàn bộ 97/97 test đều vượt qua.
+- **Lý do:** Hoàn thành phần Quick Wins của Giai đoạn 1 trong kế hoạch nâng cấp (sửa lệch nhãn khuyến nghị, phân biệt tốt hơn ứng viên nhờ kỹ năng ưu tiên, giảm tính toán embedding lặp lại và kiểm soát chi phí token OCR).
+- **Lưu ý / Rủi ro:** Các bản ghi `match_json` cũ trong PostgreSQL không có hai trường mới nhưng vẫn tương thích hoàn toàn nhờ giá trị mặc định (`[]` và `None`), không cần migration DB. Với các JD có `preferred_skills`, điểm `embedding_score` của CV mới có thể thay đổi nhẹ so với trước đây.
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Hoàn thiện chi tiết Dashboard & Thẻ vị trí theo phản hồi rà soát)
+
+- **File thay đổi:** `frontend/src/components/jobs/JobsDashboardBento.tsx`, `frontend/src/components/jobs/JobListingViews.tsx`, `frontend/src/app/(app)/jobs/page.tsx`
+- **Nội dung sửa:**
+  - **Thẻ vị trí chưa có ứng viên (`JobListingViews.tsx`):** Thêm ô trạng thái `"Chưa có ứng viên"` ở giữa thẻ và đổi nút footer từ `"Xếp hạng →"` thành `"Tải CV lên →"` khi `candidate_count === 0`.
+  - **Căn thẳng hàng tiêu đề & rút gọn địa chỉ (`JobListingViews.tsx`):** Thêm `shortLocation()` rút gọn địa chỉ dài còn tối đa 2 thành phần cuối (quận/huyện, tỉnh/thành), chuyển địa chỉ xuống dưới tiêu đề với icon màu xám (thay `<Chip tone="amber">` để màu vàng chỉ dành cho việc cần chú ý), cố định chiều cao hàng badge trên cùng để tiêu đề các thẻ thẳng hàng nhau.
+  - **Khung "Ứng viên nổi bật" (`JobsDashboardBento.tsx`, `jobs/page.tsx`):** Đổi tên khung phải thành **"Ứng viên nổi bật"**, liệt kê **Top 3 ứng viên** (ưu tiên trạng thái đang chờ quyết định `new` → `shortlisted` → `interview` rồi đến điểm giảm dần), hiển thị rõ badge trạng thái từng người; thu gọn padding và khoảng cách 2 khung đầu trang để chưa cuộn vẫn thấy hàng thẻ vị trí đầu tiên.
+  - **Chuẩn hóa từ ngữ:** Đổi nút chuyển chế độ thành **"Dạng thẻ" / "Dạng bảng"**; đổi `"0 SL · 1 PV"` → **"0 shortlist · 1 phỏng vấn"** (cả trên thẻ lẫn bảng); đổi `"Thiếu: ..."` → **"Ứng viên còn thiếu: ..."**.
+- **Lý do:** Sửa triệt để các điểm lệch hàng, nhãn gây hiểu nhầm và lãng phí khoảng trống trên trang `/jobs`.
+- **Lưu ý / Rủi ro:** Chỉ thay đổi UI và logic sắp xếp hiển thị danh sách top 3 ở client, không thay đổi API/Backend.
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Loại bỏ các hiệu ứng và ngôn từ kiểu AI-template, chuẩn hóa giao diện đồ án)
+
+- **File thay đổi:** `frontend/src/app/globals.css`, `frontend/src/app/(app)/jobs/page.tsx`, `frontend/src/components/jobs/JobsDashboardBento.tsx`, `frontend/src/components/jobs/JobListingViews.tsx`, `frontend/src/app/login/page.tsx`, `frontend/src/app/admin/page.tsx`, `frontend/src/app/(app)/jobs/[id]/page.tsx`
+- **Nội dung sửa:**
+  - **Hiệu ứng thị giác (`globals.css`):** Bỏ 2 mảng `radial-gradient` nền loang trên `body`, bỏ gradient xanh nhạt trên `.bento-triage-deck`, bỏ hiệu ứng nhún `-2px` và **3D stacked cards** (`perspective` / `rotateX`) để giao diện phẳng, sạch, dễ nhìn trên màn hình và máy chiếu.
+  - **Chuẩn hóa ngôn từ tiếng Việt tự nhiên:** Bỏ các pill chấm xanh/đỏ kiểu dashboard quảng cáo (`Bàn điều hành tuyển dụng · Đối chiếu AI`, `Bàn điều hành hệ thống · RBAC & Audit`, `AI Hybrid`, `Đỉnh điểm AI`, `Sàng lọc 1-Click`); đổi các cụm từ hoa mỹ/lạ tai sang đúng thuật ngữ đồ án phần mềm (*Trung tâm điều phối JD* → *Vị trí tuyển dụng*, *Thẻ không gian / Bảng sổ cái* → *Lưới / Danh sách*, *Radar kỹ năng* → *Kỹ năng thiếu nhiều nhất*, *Đỉnh* → *Cao nhất*, *Mở bàn tuyển dụng* → *Về trang tuyển dụng*).
+  - **Thanh lọc sticky:** Chuyển thanh lọc `/jobs` và `/jobs/[id]` sang nền đặc mờ nhẹ (`bg-panel/95 backdrop-blur-sm`) và đồng bộ `top-14` trên mobile.
+- **Lý do:** Giảm cảm giác "giao diện do AI generate", hướng tới phong cách phẳng, trung thực, dễ bảo vệ trước hội đồng chấm đồ án.
+- **Lưu ý / Rủi ro:** Chỉ chỉnh sửa CSS và nhãn văn bản giao diện Frontend, không ảnh hưởng logic hay API Backend.
+
+---
+
+## Phiên cập nhật: 2026-12-24 (Nâng cấp giao diện "Editorial Desk v2" theo chuẩn `/ui-ux-pro-max`)
+
+- **File thay đổi:** `frontend/src/app/tokens.css`, `frontend/src/app/globals.css`, `frontend/src/components/jobs/JobsDashboardBento.tsx`, `frontend/src/components/jobs/JobListingViews.tsx`, `frontend/src/app/(app)/jobs/page.tsx`, `frontend/src/components/jobs/CandidateCard.tsx`, `frontend/src/app/login/page.tsx`
+- **Nội dung sửa:**
+  - **Tokens, Tương phản & Motion (`tokens.css`, `globals.css`):** Nâng độ tương phản `--text-muted` / `--text-soft` đạt WCAG AA ≥ 4.5:1 ở cả Light Mode (`#5e6573` / `#525866`) và Dark Mode (`#969fae` / `#adb4c2`), chỉnh `--amber` Light Mode (`#9a4406`) để badge chữ nhỏ rõ nét; thống nhất motion tokens (`--dur-fast`, `--dur-med`, `--ease-standard`) và bỏ `will-change: transform` thừa trên `.bento-float`.
+  - **Dashboard & Thẻ Vị trí (`JobsDashboardBento.tsx`, `JobListingViews.tsx`, `jobs/page.tsx`):** Làm thoáng 4 KPI boxes trong `JobsHeroBento` (ưu tiên số liệu, giữ điểm nhấn amber cho CV chờ lọc); gỡ bỏ khung viền lồng bên trong `SmartJobCard` (chỉ giữ thanh pipeline mảnh + điểm đỉnh + tối đa 3 kỹ năng trọng tâm); chuẩn hóa offset thanh lọc sticky mobile (`top-14`).
+  - **Thẻ Ứng viên (`CandidateCard.tsx`):** Thay emoji `⚠` bằng icon SVG `AlertTriangle`; nâng cấp `SkillCoverageBar` thành thanh tiến độ bo tròn mượt có màu theo tỷ lệ đáp ứng (`positive`/`accent`/`amber`); thu gọn Cột 4 thành 1 hàng ngang sạch sẽ (`Trạng thái` · `So sánh` · `Chi tiết` · menu `⋯` chứa *Câu hỏi PV*, *Ghi chú & Mail*, *Xóa* kèm chấm nhỏ báo hiệu khi có dữ liệu, giữ nguyên `data-testid="interview-guide-btn"`).
+  - **Trang Đăng nhập (`/login`):** Nâng cấp sang bố cục **Split-Screen Editorial Showcase** 2 cột (trái: giới thiệu *CV Matcher* kèm thẻ preview kết quả đối chiếu mẫu `92/100`; phải: khung xác thực phẳng, gọn gàng, hỗ trợ đầy đủ Light/Dark Mode), loại bỏ blob mờ `blur-3xl` cũ.
+- **Lý do:** Nâng độ đọc (accessibility), giảm tải thị giác (card-in-card & hàng nút dài trên `CandidateCard`) và đồng bộ phong cách "Bàn Biên Tập Hồ Sơ" xuyên suốt từ trang Đăng nhập đến Dashboard và màn hình Sàng lọc.
+- **Lưu ý / Rủi ro:** Chỉ thay đổi giao diện Frontend, không động tới API/Backend hay luồng nghiệp vụ; vẫn giữ nguyên toàn bộ `data-testid`, xử lý lỗi và Dark Mode.
+
+---
+
 ## Phiên cập nhật: 2026-12-22 (Triển khai gửi email thông báo bán tự động hàng loạt & duyệt lẻ cho nhóm Shortlist / Từ chối)
 
 - **File thay đổi:** `backend/migrations/versions/0003_candidate_email_tracking.py` (mới), `backend/app/core/mailer.py`, `backend/app/core/models.py`, `backend/app/job/storage.py`, `backend/app/candidate/exporter.py`, `backend/app/api/candidate_routes.py`, `backend/tests/test_candidate_pipeline.py`, `frontend/src/lib/types.ts`, `frontend/src/lib/jobs.ts`, `frontend/src/components/jobs/CandidateBatchPanels.tsx`, `frontend/src/app/(app)/jobs/[id]/page.tsx`, `frontend/src/components/jobs/CandidateCard.tsx`, `frontend/src/components/jobs/CandidateDrawers.tsx`

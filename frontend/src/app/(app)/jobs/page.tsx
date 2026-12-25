@@ -94,7 +94,7 @@ export default function JobsPage() {
     let managedCandidates = 0;
     let weightedScoreSum = 0;
     let scoredCount = 0;
-    let topRecentCandidate: { job: Job; candidate: Candidate } | null = null;
+    const candidatePool: { job: Job; candidate: Candidate }[] = [];
     const jobsWithNew: { job: Job; newCount: number }[] = [];
     const skillGapMap = new Map<string, { skill: string; missing: number; total: number }>();
 
@@ -112,12 +112,7 @@ export default function JobsPage() {
         jobsWithNew.push({ job, newCount: pulse.byStatus.new });
       }
       for (const c of pulse.candidates) {
-        if (
-          !topRecentCandidate ||
-          c.match.final_score > topRecentCandidate.candidate.match.final_score
-        ) {
-          topRecentCandidate = { job, candidate: c };
-        }
+        candidatePool.push({ job, candidate: c });
       }
       if (pulse.total > 0) {
         for (const req of job.parsed.required_skills) {
@@ -147,6 +142,22 @@ export default function JobsPage() {
 
     const totalSystemCvs = allJobs.reduce((acc, j) => acc + j.candidate_count, 0);
 
+    // Ưu tiên ứng viên đang chờ quyết định (mới / shortlist / phỏng vấn), sau đó theo điểm giảm dần
+    const statusPriority = (st?: CandidateStatus) => {
+      if (st === "new" || !st) return 0;
+      if (st === "shortlisted") return 1;
+      if (st === "interview") return 2;
+      if (st === "hired") return 3;
+      return 4;
+    };
+    const topCandidates = candidatePool
+      .sort(
+        (a, b) =>
+          statusPriority(a.candidate.status) - statusPriority(b.candidate.status) ||
+          b.candidate.match.final_score - a.candidate.match.final_score,
+      )
+      .slice(0, 3);
+
     return {
       totalJobs: allJobs.length,
       managedJobsCount: managedJobs.length,
@@ -154,7 +165,7 @@ export default function JobsPage() {
       managedCandidates,
       byStatus,
       avgScore: scoredCount > 0 ? weightedScoreSum / scoredCount : null,
-      topRecentCandidate,
+      topCandidates,
       jobsWithNew,
       scarceSkills,
     };
@@ -219,26 +230,20 @@ export default function JobsPage() {
       {/* Page Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          {writer && (
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent-soft px-3 py-0.75 text-xs font-semibold text-accent">
-              <span className="h-1.75 w-1.75 rounded-full bg-positive ring-3 ring-positive/20" aria-hidden="true" />
-              <span>Bàn điều hành tuyển dụng · Đối chiếu AI</span>
-            </div>
-          )}
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-[27px]">
-              {writer ? "Trung tâm điều phối JD & Sàng lọc ứng viên" : "Vị trí tuyển dụng đang mở"}
+            <h1 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-[26px]">
+              Vị trí tuyển dụng
             </h1>
             {jobs !== null && (
-              <span className="rounded-full border border-line bg-subtle px-2.5 py-0.5 text-xs font-semibold tabular-nums text-soft">
+              <span className="rounded-full border border-line bg-subtle px-2.5 py-0.5 text-xs font-medium tabular-nums text-soft">
                 {jobs.length} vị trí
               </span>
             )}
           </div>
-          <p className="mt-1.5 text-sm text-soft">
+          <p className="mt-1 text-sm text-soft">
             {writer
-              ? "Theo dõi phễu chuyển đổi toàn cục, phát hiện lỗ hổng kỹ năng khan hiếm và sàng lọc ngay các hồ sơ mới nộp."
-              : "Chọn một vị trí để nộp CV ứng tuyển và xem AI phân tích mức độ phù hợp kỹ năng ngay lập tức."}
+              ? "Quản lý danh sách JD, theo dõi trạng thái hồ sơ và sàng lọc ứng viên."
+              : "Chọn một vị trí để nộp CV và xem mức độ phù hợp với yêu cầu công việc."}
           </p>
         </div>
 
@@ -291,8 +296,8 @@ export default function JobsPage() {
         />
       )}
 
-      {/* Sticky Glass Filter & View Mode Switcher */}
-      <div className="overlay-glass sticky top-[54px] z-20 mt-6 flex flex-col gap-2.5 rounded-[14px] border p-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between md:top-3">
+      {/* Sticky Filter & View Mode Switcher */}
+      <div className="sticky top-14 z-20 mt-4 flex flex-col gap-2.5 rounded-[12px] border border-line bg-panel/95 p-2.5 backdrop-blur-sm sm:flex-row sm:flex-wrap sm:items-center sm:justify-between md:top-3">
         <SearchInput
           value={query}
           onChange={setQuery}
@@ -361,7 +366,7 @@ export default function JobsPage() {
                   <rect width="7" height="7" x="14" y="14" rx="1" />
                   <rect width="7" height="7" x="3" y="14" rx="1" />
                 </svg>
-                <span>Thẻ không gian</span>
+                <span>Dạng thẻ</span>
               </button>
               <button
                 type="button"
@@ -378,7 +383,7 @@ export default function JobsPage() {
                   <line x1="3" x2="3.01" y1="12" y2="12" />
                   <line x1="3" x2="3.01" y1="18" y2="18" />
                 </svg>
-                <span>Bảng sổ cái</span>
+                <span>Dạng bảng</span>
               </button>
             </div>
           )}

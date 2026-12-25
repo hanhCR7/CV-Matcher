@@ -4,9 +4,11 @@ import type {
   AutoTriagePayload,
   AutoTriageResponse,
   Candidate,
+  CandidateFileUrl,
   CandidateStatus,
   InterviewGuide,
   Job,
+  TalentPoolMatch,
   UpdateCandidatePayload,
   UpdateJobWeightsResponse,
   UploadJob,
@@ -32,11 +34,20 @@ export const listCandidates = (jobId: string) =>
 export const listManagedCandidatesByJob = () =>
   api<Record<string, Candidate[]>>("/candidates/by-job");
 
-export function uploadCandidates(jobId: string, files: File[]) {
+export function uploadCandidates(jobId: string, files: File[], consentAccepted = true) {
   const body = new FormData();
   for (const f of files) body.append("files", f);
+  body.append("consent_accepted", consentAccepted ? "true" : "false");
   return api<UploadResponse>(`/jobs/${encodeURIComponent(jobId)}/candidates`, { method: "POST", body });
 }
+
+export const getCandidateFileUrl = (candidateId: string) =>
+  api<CandidateFileUrl>(`/candidates/${encodeURIComponent(candidateId)}/file`);
+
+export const getJobTalentPool = (jobId: string, limit = 10, minScore = 0) =>
+  api<TalentPoolMatch[]>(
+    `/jobs/${encodeURIComponent(jobId)}/talent-pool?limit=${encodeURIComponent(limit)}&min_score=${encodeURIComponent(minScore)}`,
+  );
 
 export const listUploads = (jobId: string) =>
   api<UploadJob[]>(`/jobs/${encodeURIComponent(jobId)}/uploads`);

@@ -24,8 +24,8 @@ from pydantic import ValidationError
 from ..core import db
 from ..core.models import CandidateOut, UploadJobOut
 from ..document import extractor, parser
-from ..matching import matcher, safety
-from . import storage
+from ..matching import matcher, safety, talent_pool
+from . import object_storage, storage
 
 logger = logging.getLogger("cv-jd-matcher")
 
@@ -203,7 +203,22 @@ def process_cv(job_id: str, filename: str, content: bytes, owner_id: str | None)
         match_result,
         [safety.injection_warning(safety.detect_injection(raw_text), source="văn bản CV gốc")],
     )
-    return storage.add_candidate(job_id, filename, parsed_cv, match_result, owner_id=owner_id)
+    embedding_vec = talent_pool.compute_profile_vector(parsed_cv)
+    cand = storage.add_candidate(
+        job_id,
+        filename,
+        parsed_cv,
+        match_result,
+        owner_id=owner_id,
+        consent_at=_now(),
+        embedding=embedding_vec,
+    )
+    if object_storage.is_enabled():
+        key = object_storage.build_key(job_id, cand.id, filename)
+        if object_storage.put_bytes(key, content):
+            storage.set_candidate_storage_key(cand.id, key)
+            cand = cand.model_copy(update={"storage_key": key})
+    return cand
 
 
 def process_claimed(row: Mapping[str, Any]) -> UploadJobOut | None:

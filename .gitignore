@@ -28,3 +28,6 @@ backups/
 .DS_Store
 Thumbs.db
 backend/eval/scores.json
+
+# Local agent configs/rules
+.agents/

@@ -132,3 +132,23 @@ def test_fuzzy_match_recognises_synonyms(fake_model):
 
 def test_fuzzy_with_empty_cv_skills_returns_all_missing(fake_model):
     assert embeddings.skill_overlap_score([], ["React", "Java"]) == (0.0, [], ["React", "Java"])
+
+
+def test_embed_caches_repeated_texts_per_model(monkeypatch):
+    calls = []
+
+    class CountingModel:
+        def encode(self, texts, normalize_embeddings=True):
+            calls.append(list(texts))
+            return np.array([VECTORS.get(t.lower().strip(), [0.0, 0.0, 0.0]) for t in texts])
+
+    model = CountingModel()
+    embeddings.clear_cache()
+    monkeypatch.setattr(embeddings, "_get_model", lambda: model)
+
+    v1 = embeddings.embed(["react", "python"])
+    v2 = embeddings.embed(["react", "java"])
+
+    assert calls == [["react", "python"], ["java"]]
+    assert np.allclose(v1[0], v2[0])
+    assert np.allclose(v2[1], [0.0, 0.0, 1.0])

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CANDIDATE_STATUS_LABEL,
   CANDIDATE_STATUS_ORDER,
@@ -40,30 +40,27 @@ function normalizeSkill(s: string): string {
   return s.trim().toLowerCase();
 }
 
-/** Thanh phân đoạn trực quan cho tỷ lệ đáp ứng kỹ năng bắt buộc của JD */
+/** Thanh tiến độ mượt trực quan cho tỷ lệ đáp ứng kỹ năng bắt buộc của JD */
 function SkillCoverageBar({ matchedCount, totalRequired }: { matchedCount: number; totalRequired: number }) {
   if (totalRequired <= 0) return null;
-  const segments = Math.min(totalRequired, 16);
-  const filled = Math.round((matchedCount / totalRequired) * segments);
+  const pct = Math.min(100, Math.round((matchedCount / totalRequired) * 100));
+  const fillClass =
+    pct >= 80 ? "bg-positive" : pct >= 50 ? "bg-accent" : "bg-amber";
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2.5">
       <div
-        className="flex items-center gap-0.75"
+        className="h-2 w-24 shrink-0 overflow-hidden rounded-full bg-subtle sm:w-28"
         aria-hidden="true"
-        title={`Đáp ứng ${matchedCount}/${totalRequired} kỹ năng bắt buộc`}
+        title={`Đáp ứng ${matchedCount}/${totalRequired} kỹ năng bắt buộc (${pct}%)`}
       >
-        {Array.from({ length: segments }).map((_, idx) => (
-          <span
-            key={idx}
-            className={`h-2 w-2.5 rounded-[2px] ${
-              idx < filled ? "bg-positive" : "bg-danger/22"
-            }`}
-          />
-        ))}
+        <div
+          className={`h-full rounded-full transition-all duration-300 ${fillClass}`}
+          style={{ width: `${Math.max(matchedCount > 0 ? 8 : 0, pct)}%` }}
+        />
       </div>
       <span className="text-xs font-semibold tabular-nums text-soft">
-        Đạt <b className="text-ink">{matchedCount}</b>/{totalRequired} bắt buộc
+        <b className="text-ink">{matchedCount}</b>/{totalRequired} bắt buộc
       </span>
     </div>
   );
@@ -99,6 +96,8 @@ export function CandidateCard({
   onDeleted: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [showAllSkills, setShowAllSkills] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -119,6 +118,25 @@ export function CandidateCard({
   const [guideError, setGuideError] = useState("");
   const [copiedGuide, setCopiedGuide] = useState(false);
   const guide = candidate.interview_guide ?? null;
+  const hasOverflowActions = canManagePipeline || editable;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
 
   const p = candidate.parsed;
   const m = candidate.match;
@@ -326,9 +344,23 @@ export function CandidateCard({
             <span
               data-testid="candidate-warning-badge"
               title={m.warnings?.join("\n")}
-              className="inline-flex items-center rounded-[6px] border border-amber/40 bg-amber-soft px-2 py-0.5 text-[11px] font-semibold text-amber"
+              className="inline-flex items-center gap-1 rounded-[6px] border border-amber/40 bg-amber-soft px-2 py-0.5 text-xs font-semibold text-amber"
             >
-              ⚠ Cần kiểm tra
+              <svg
+                className="h-3.5 w-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+              <span>Cần kiểm tra</span>
             </span>
           )}
         </div>
@@ -467,147 +499,188 @@ export function CandidateCard({
           )}
         </div>
 
-        {/* CỘT 4: Cụm thao tác nhanh của HR */}
-        <div className="flex flex-wrap items-center gap-1.5 lg:flex-col lg:items-end lg:gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {canManagePipeline && (
-              <select
-                aria-label="Trạng thái tuyển dụng"
-                value={status}
-                disabled={pipelineBusy}
-                onChange={(e) => onQuickStatusChange(e.target.value as CandidateStatus)}
-                className={`${selectBaseClass} h-8.5! w-auto! rounded-[8px]! py-1! pr-7.5! pl-2.5! text-xs! font-semibold`}
-              >
-                {CANDIDATE_STATUS_ORDER.map((st) => (
-                  <option key={st} value={st}>
-                    {CANDIDATE_STATUS_LABEL[st]}
-                  </option>
-                ))}
-              </select>
-            )}
+        {/* CỘT 4: Cụm thao tác tinh gọn 1 hàng + menu ⋯ cho tác vụ phụ */}
+        <div className="flex flex-wrap items-center gap-1.5 lg:flex-nowrap lg:justify-end">
+          {canManagePipeline && (
+            <select
+              aria-label="Trạng thái tuyển dụng"
+              value={status}
+              disabled={pipelineBusy}
+              onChange={(e) => onQuickStatusChange(e.target.value as CandidateStatus)}
+              className={`${selectBaseClass} h-8.5! w-auto! rounded-[8px]! py-1! pr-7.5! pl-2.5! text-xs! font-semibold`}
+            >
+              {CANDIDATE_STATUS_ORDER.map((st) => (
+                <option key={st} value={st}>
+                  {CANDIDATE_STATUS_LABEL[st]}
+                </option>
+              ))}
+            </select>
+          )}
 
-            {onToggleCompare && (
-              <button
-                type="button"
-                disabled={!selectedForCompare && compareDisabled}
-                title={
-                  !selectedForCompare && compareDisabled
-                    ? "Chỉ so sánh tối đa 3 hồ sơ cùng lúc"
-                    : "Chọn hồ sơ này để đặt cạnh nhau đối chiếu"
-                }
-                onClick={() => onToggleCompare(candidate.id)}
-                className={`inline-flex h-8.5 cursor-pointer items-center gap-1 rounded-[8px] border px-2.5 text-xs font-semibold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45 ${
-                  selectedForCompare
-                    ? "border-accent bg-accent-soft text-accent"
-                    : "border-line bg-field text-ink hover:border-line-strong hover:bg-subtle"
-                }`}
-              >
-                {selectedForCompare ? (
-                  <>
-                    <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                    <span>Đã chọn</span>
-                  </>
-                ) : (
-                  <span>+ So sánh</span>
-                )}
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {canManagePipeline && (
-              <>
-                <button
-                  type="button"
-                  data-testid="interview-guide-btn"
-                  onClick={onClickInterviewGuide}
-                  className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-[8px] border px-2.5 text-xs font-semibold transition-colors duration-150 ${
-                    guideOpen
-                      ? "border-accent/35 bg-accent-soft text-accent"
-                      : guide
-                        ? "border-positive/30 bg-positive-soft text-positive hover:border-positive/45"
-                        : "border-line bg-field text-soft hover:border-line-strong hover:bg-subtle hover:text-ink"
-                  }`}
-                >
-                  <svg
-                    className="h-3.5 w-3.5"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.85"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-                    <line x1="12" y1="17" x2="12.01" y2="17" />
-                  </svg>
-                  <span>{guide ? `Câu hỏi PV (${guide.questions.length})` : "Câu hỏi PV"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={togglePipelineDrawer}
-                  className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-[8px] border px-2.5 text-xs font-semibold transition-colors duration-150 ${
-                    pipelineOpen || candidate.recruiter_note
-                      ? "border-amber/35 bg-amber-soft text-amber"
-                      : "border-line bg-field text-soft hover:border-line-strong hover:bg-subtle hover:text-ink"
-                  }`}
-                >
-                  <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M12 20h9" />
-                    <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                  </svg>
-                  <span>{emailEnabled ? "Ghi chú & Mail" : "Ghi chú"}</span>
-                </button>
-              </>
-            )}
-
+          {onToggleCompare && (
             <button
               type="button"
-              onClick={() => setOpen((v) => !v)}
-              aria-expanded={open}
-              className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-[8px] border px-2.5 text-xs font-semibold transition-colors duration-150 ${
-                open
-                  ? "border-accent/30 bg-accent-soft text-accent"
+              disabled={!selectedForCompare && compareDisabled}
+              title={
+                !selectedForCompare && compareDisabled
+                  ? "Chỉ so sánh tối đa 3 hồ sơ cùng lúc"
+                  : "Chọn hồ sơ này để đặt cạnh nhau đối chiếu"
+              }
+              onClick={() => onToggleCompare(candidate.id)}
+              className={`inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1 rounded-[8px] border px-2.5 text-xs font-semibold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45 ${
+                selectedForCompare
+                  ? "border-accent bg-accent-soft text-accent"
                   : "border-line bg-field text-ink hover:border-line-strong hover:bg-subtle"
               }`}
             >
-              <span>{open ? "Thu gọn" : "Chi tiết"}</span>
-              <svg
-                className={`h-3.5 w-3.5 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
+              {selectedForCompare ? (
+                <>
+                  <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                  <span>Đã chọn</span>
+                </>
+              ) : (
+                <span>So sánh</span>
+              )}
             </button>
+          )}
 
-            {editable && !confirmDelete && (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className={`inline-flex h-8.5 shrink-0 cursor-pointer items-center gap-1 rounded-[8px] border px-2.5 text-xs font-semibold transition-colors duration-150 ${
+              open
+                ? "border-accent/30 bg-accent-soft text-accent"
+                : "border-line bg-field text-ink hover:border-line-strong hover:bg-subtle"
+            }`}
+          >
+            <span>{open ? "Thu gọn" : "Chi tiết"}</span>
+            <svg
+              className={`h-3.5 w-3.5 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+
+          {hasOverflowActions && (
+            <div className="relative shrink-0" ref={menuRef}>
               <button
                 type="button"
-                onClick={() => setConfirmDelete(true)}
-                title={deleteLabel}
-                aria-label={`${deleteLabel} ${p.full_name || candidate.filename}`}
-                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-[8px] border border-transparent px-2 text-xs font-medium text-muted transition-colors hover:border-danger/30 hover:bg-danger-soft hover:text-danger"
+                aria-label="Thêm thao tác cho ứng viên"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+                className={`relative inline-flex h-8.5 w-8.5 cursor-pointer items-center justify-center rounded-[8px] border transition-colors duration-150 ${
+                  menuOpen
+                    ? "border-accent/35 bg-accent-soft text-accent"
+                    : "border-line bg-field text-soft hover:border-line-strong hover:bg-subtle hover:text-ink"
+                }`}
               >
-                <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M3 6h18" />
-                  <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-                  <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <circle cx="5" cy="12" r="1.6" />
+                  <circle cx="12" cy="12" r="1.6" />
+                  <circle cx="19" cy="12" r="1.6" />
                 </svg>
-                <span className="sm:hidden lg:hidden">{deleteLabel}</span>
+                {(guide || candidate.recruiter_note) && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-1.5 right-1.5 h-1.75 w-1.75 rounded-full ring-2 ring-card ${
+                      candidate.recruiter_note ? "bg-amber" : "bg-positive"
+                    }`}
+                  />
+                )}
               </button>
-            )}
-          </div>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="overlay-glass absolute right-0 z-30 mt-1.5 w-48 animate-fade-up rounded-[12px] border p-1.5"
+                >
+                  {canManagePipeline && (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="interview-guide-btn"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onClickInterviewGuide();
+                        }}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-subtle"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <svg className="h-3.5 w-3.5 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                            <line x1="12" y1="17" x2="12.01" y2="17" />
+                          </svg>
+                          <span>{guide ? "Câu hỏi PV" : "Tạo câu hỏi PV"}</span>
+                        </span>
+                        {guide && (
+                          <span className="rounded-full bg-positive-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-positive">
+                            {guide.questions.length}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          togglePipelineDrawer();
+                        }}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-medium text-ink transition-colors hover:bg-subtle"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <svg className="h-3.5 w-3.5 text-amber" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                          </svg>
+                          <span>{emailEnabled ? "Ghi chú & Mail" : "Ghi chú nội bộ"}</span>
+                        </span>
+                        {candidate.recruiter_note && (
+                          <span className="h-1.75 w-1.75 rounded-full bg-amber" aria-hidden="true" />
+                        )}
+                      </button>
+                    </>
+                  )}
+
+                  {editable && !confirmDelete && (
+                    <>
+                      {canManagePipeline && <div className="my-1 border-t border-line" />}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label={`${deleteLabel} ${p.full_name || candidate.filename}`}
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setConfirmDelete(true);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-medium text-danger transition-colors hover:bg-danger-soft"
+                      >
+                        <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 6h18" />
+                          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+                        </svg>
+                        <span>{deleteLabel}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

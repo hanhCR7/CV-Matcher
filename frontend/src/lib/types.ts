@@ -135,6 +135,8 @@ export interface MatchResult {
   final_score: number;
   matched_skills: string[];
   missing_required_skills: string[];
+  preferred_matched_skills?: string[];
+  preferred_skill_score?: number | null;
   experience_fit: string;
   strengths: string[];
   concerns: string[];
@@ -173,6 +175,25 @@ export interface Candidate {
   contact_email?: string;
   last_notified_status?: CandidateStatus | null;
   last_notified_at?: string | null;
+  storage_key?: string | null;
+  consent_at?: string | null;
+}
+
+export interface CandidateFileUrl {
+  url: string;
+  filename: string;
+  expires_in: number;
+}
+
+export interface TalentPoolMatch {
+  candidate_id: string;
+  source_job_id: string;
+  full_name: string;
+  email: string;
+  skills: string[];
+  matched_skills: string[];
+  similarity_score: number;
+  status: CandidateStatus;
 }
 
 export interface UpdateCandidatePayload {

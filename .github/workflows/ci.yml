@@ -44,6 +44,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements-dev.txt
+      - name: Kiểm tra Alembic migration
+        env:
+          DATABASE_URL: postgresql://cvmatcher:cvmatcher@localhost:5432/cv_matcher_test
+        run: alembic -c alembic.ini upgrade head
+      - name: Chạy kiểm chuẩn Prompt Injection (safety.py)
+        run: python -m eval.eval_safety
       - name: Chạy pytest
         run: pytest -c pytest.ini tests -q
 

@@ -7,6 +7,15 @@ import { ButtonLink, Skeleton } from "@/components/ui";
 import { Chip } from "./bits";
 import { normalizeJobSkill, PipelineBar, type JobPulse } from "./JobsDashboardBento";
 
+function shortLocation(loc: string): string {
+  const parts = loc
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length <= 2) return loc.trim();
+  return parts.slice(-2).join(", ");
+}
+
 export function SmartJobCard({
   job,
   mine,
@@ -21,45 +30,52 @@ export function SmartJobCard({
   index: number;
 }) {
   const p = job.parsed;
-  const skills = p.required_skills.slice(0, 4);
+  const skills = p.required_skills.slice(0, 3);
   const more = p.required_skills.length - skills.length;
   const newCount = pulse?.byStatus.new ?? 0;
+  const hasCandidates = job.candidate_count > 0;
   const scarceNorm = pulse?.scarceSkill ? normalizeJobSkill(pulse.scarceSkill.skill) : null;
+  const displayLocation = p.location ? shortLocation(p.location) : null;
 
   return (
     <Link
       href={`/jobs/${job.id}`}
       style={{ animationDelay: `${Math.min(index, 8) * 55}ms` }}
-      className={`bento-float bento-float-interactive animate-fade-up group flex flex-col p-5 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/25 ${
+      className={`bento-float bento-float-interactive animate-fade-up group flex flex-col p-4.5 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/25 ${
         newCount > 0 ? "border-accent/35" : ""
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {p.seniority_level && <Chip tone="accent">{p.seniority_level}</Chip>}
-          {p.location && <Chip tone="amber">{p.location}</Chip>}
+      {/* Hàng badge cố định 1 dòng để tiêu đề mọi thẻ luôn thẳng hàng */}
+      <div className="flex min-h-6 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {p.seniority_level ? (
+            <Chip tone="accent">{p.seniority_level}</Chip>
+          ) : (
+            <Chip>Tuyển dụng</Chip>
+          )}
           {mine && !managed && <Chip tone="info">Của bạn</Chip>}
-          {!p.seniority_level && !p.location && <Chip>Tuyển dụng</Chip>}
         </div>
 
-        {managed && job.candidate_count > 0 && pulse && (
+        {managed && hasCandidates && pulse && (
           newCount > 0 ? (
-            <Chip tone="amber" className="font-semibold tabular-nums">
+            <Chip tone="amber" className="shrink-0 font-semibold tabular-nums">
               +{newCount} CV mới
             </Chip>
           ) : (
-            <Chip tone="positive">Đã lọc xong</Chip>
+            <Chip tone="positive" className="shrink-0">
+              Đã lọc xong
+            </Chip>
           )
         )}
       </div>
 
-      <div className="mt-3 flex items-start justify-between gap-2">
-        <h2 className="font-display text-[17px] font-bold leading-snug text-ink transition-colors group-hover:text-accent">
+      <div className="mt-2.5 flex items-start justify-between gap-2">
+        <h2 className="line-clamp-1 font-display text-base font-bold leading-snug text-ink transition-colors group-hover:text-accent">
           {job.title}
         </h2>
         <svg
           aria-hidden="true"
-          className="mt-1 h-4 w-4 shrink-0 text-muted transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-accent"
+          className="mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-accent"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -72,40 +88,70 @@ export function SmartJobCard({
         </svg>
       </div>
 
+      {/* Địa điểm rút gọn màu xám đặt dưới tiêu đề để không đẩy lệch hàng */}
+      <div className="mt-1 flex min-h-4.5 items-center gap-1 text-xs text-soft">
+        {displayLocation && (
+          <>
+            <svg
+              className="h-3.5 w-3.5 shrink-0 text-muted"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+              <circle cx="12" cy="10" r="3" />
+            </svg>
+            <span className="truncate" title={p.location || undefined}>
+              {displayLocation}
+            </span>
+          </>
+        )}
+      </div>
+
       {p.summary && (
-        <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-soft">{p.summary}</p>
+        <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-soft">{p.summary}</p>
       )}
 
-      {managed && pulse && pulse.total > 0 && (
-        <div className="mt-3.5 flex flex-col gap-2 rounded-[11px] border border-line bg-subtle/45 p-2.75">
+      {managed && pulse && pulse.total > 0 ? (
+        <div className="mt-3.5 flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-semibold tabular-nums text-ink">{pulse.total} ứng viên</span>
+            <span className="font-medium text-soft">Tiến độ lọc</span>
             {pulse.topScore !== null && (
-              <span className="rounded-[6px] border border-positive/25 bg-positive-soft px-1.75 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-positive">
-                Đỉnh: {pulse.topScore}/100
+              <span className="rounded-full bg-positive-soft px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-positive">
+                Cao nhất {pulse.topScore}/100
               </span>
             )}
           </div>
 
           <PipelineBar total={pulse.total} byStatus={pulse.byStatus} compact />
 
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11.5px] tabular-nums text-soft">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs tabular-nums text-soft">
             <span>
-              {pulse.byStatus.shortlisted} Shortlist · {pulse.byStatus.interview} PV
+              {pulse.byStatus.shortlisted} shortlist · {pulse.byStatus.interview} phỏng vấn
             </span>
             {pulse.scarceSkill ? (
-              <span className="truncate font-semibold text-danger">
-                Thiếu nhiều: {pulse.scarceSkill.skill} ({pulse.scarceSkill.missing}/{pulse.scarceSkill.total})
+              <span className="truncate font-medium text-danger">
+                Ứng viên còn thiếu: {pulse.scarceSkill.skill}
               </span>
             ) : (
-              <span className="font-semibold text-positive">Nguồn CV khớp tốt</span>
+              <span className="font-medium text-positive">Khớp tốt</span>
             )}
           </div>
         </div>
+      ) : (
+        managed && !hasCandidates && (
+          <div className="mt-3.5 rounded-[8px] border border-dashed border-line bg-subtle/35 px-3 py-2.5 text-center text-xs text-soft">
+            Chưa có ứng viên
+          </div>
+        )
       )}
 
       {skills.length > 0 && (
-        <div className="mt-3.5 flex flex-wrap gap-1.5">
+        <div className="mt-3 flex flex-wrap gap-1.5">
           {skills.map((s) => {
             const isScarce = scarceNorm !== null && normalizeJobSkill(s) === scarceNorm;
             return (
@@ -120,7 +166,7 @@ export function SmartJobCard({
 
       <div className="flex-1" />
 
-      <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-soft">
+      <div className="mt-3.5 flex items-center justify-between border-t border-line pt-2.5 text-xs text-soft">
         <span className="inline-flex items-center gap-1.5">
           <svg className="h-3.5 w-3.5 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -133,7 +179,13 @@ export function SmartJobCard({
           </span>
         </span>
         <span className="font-semibold text-accent group-hover:underline">
-          {managed ? (newCount > 0 ? "Sàng lọc →" : "Xếp hạng →") : "Ứng tuyển →"}
+          {managed
+            ? !hasCandidates
+              ? "Tải CV lên →"
+              : newCount > 0
+                ? "Sàng lọc →"
+                : "Xếp hạng →"
+            : "Ứng tuyển →"}
         </span>
       </div>
     </Link>
@@ -172,8 +224,8 @@ export function LedgerSplitView({
                 <th className="px-4 py-3">Vị trí & Cấp bậc</th>
                 <th className="px-3 py-3">CV mới</th>
                 <th className="px-3 py-3">Phễu trạng thái</th>
-                <th className="px-3 py-3">Điểm đỉnh</th>
-                <th className="px-3 py-3">Điểm nghẽn kỹ năng</th>
+                <th className="px-3 py-3">Cao nhất</th>
+                <th className="px-3 py-3">Kỹ năng thiếu</th>
                 <th className="px-4 py-3 text-right">Thao tác</th>
               </tr>
             </thead>
@@ -231,7 +283,7 @@ export function LedgerSplitView({
                           <div className="mt-1 flex justify-between font-mono text-[10.5px] tabular-nums text-soft">
                             <span>{pulse.total} CV</span>
                             <span>
-                              {pulse.byStatus.shortlisted} SL · {pulse.byStatus.interview} PV
+                              {pulse.byStatus.shortlisted} shortlist · {pulse.byStatus.interview} phỏng vấn
                             </span>
                           </div>
                         </div>
@@ -281,7 +333,7 @@ export function LedgerSplitView({
         <aside className="bento-float p-4 sm:p-5">
           <div className="flex items-start justify-between gap-2 border-b border-line pb-3">
             <div className="min-w-0">
-              <div className="text-[11px] font-semibold text-accent">Ngăn xem nhanh vị trí</div>
+              <div className="text-xs font-medium text-soft">Xem nhanh</div>
               <h3 className="mt-0.5 truncate font-display text-sm font-bold text-ink">
                 {inspectedJob.title}
               </h3>
@@ -325,8 +377,8 @@ export function LedgerSplitView({
 
               <ButtonLink href={`/jobs/${inspectedJob.id}`} className="mt-1 w-full">
                 {inspectedPulse.byStatus.new > 0
-                  ? `Sàng lọc ${inspectedPulse.byStatus.new} CV mới →`
-                  : "Mở bảng xếp hạng chi tiết →"}
+                  ? `Duyệt ${inspectedPulse.byStatus.new} CV mới →`
+                  : "Xem danh sách ứng viên →"}
               </ButtonLink>
             </div>
           ) : (

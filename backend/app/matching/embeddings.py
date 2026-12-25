@@ -7,6 +7,7 @@ first run), the app falls back to LLM-only matching so the tool still works.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 import threading
 
 import numpy as np
@@ -16,6 +17,12 @@ _load_failed = False
 # Request handlers run in a threadpool, so guard the lazy model load: without
 # this, two simultaneous first requests would each load the ~470MB model.
 _load_lock = threading.Lock()
+
+# Cache LRU in-process cho các chuỗi hay lặp lại (mô tả JD, danh sách kỹ năng)
+# để tránh encode lại mỗi lần nộp thêm CV mới cho cùng một vị trí.
+_EMBED_CACHE_MAX = 512
+_embed_cache: OrderedDict[tuple[int, str], np.ndarray] = OrderedDict()
+_cache_lock = threading.Lock()
 
 MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
 SKILL_MATCH_THRESHOLD = 0.62  # ngưỡng cosine để coi hai kỹ năng là "cùng một kỹ năng" (hiệu chỉnh bằng `python -m eval.run_eval --live`)
@@ -48,11 +55,48 @@ def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.dot(a, b) / denom)
 
 
+def clear_cache() -> None:
+    """Xóa bộ nhớ đệm embedding (chủ yếu dùng trong kiểm thử)."""
+    with _cache_lock:
+        _embed_cache.clear()
+
+
 def embed(texts: list[str]) -> np.ndarray | None:
     model = _get_model()
     if model is None:
         return None
-    return model.encode(texts, normalize_embeddings=True)
+    if not texts:
+        return np.empty((0, 0), dtype=np.float32)
+
+    model_id = id(model)
+    results: list[np.ndarray | None] = [None] * len(texts)
+    missing_indices: list[int] = []
+    missing_texts: list[str] = []
+
+    with _cache_lock:
+        for idx, text in enumerate(texts):
+            key = (model_id, text)
+            cached = _embed_cache.get(key)
+            if cached is not None:
+                _embed_cache.move_to_end(key)
+                results[idx] = cached
+            else:
+                missing_indices.append(idx)
+                missing_texts.append(text)
+
+    if missing_texts:
+        encoded = model.encode(missing_texts, normalize_embeddings=True)
+        with _cache_lock:
+            for idx, text, vec in zip(missing_indices, missing_texts, encoded):
+                arr = np.asarray(vec)
+                key = (model_id, text)
+                _embed_cache[key] = arr
+                _embed_cache.move_to_end(key)
+                while len(_embed_cache) > _EMBED_CACHE_MAX:
+                    _embed_cache.popitem(last=False)
+                results[idx] = arr
+
+    return np.array(results)
 
 
 def semantic_similarity(text_a: str, text_b: str) -> float | None:

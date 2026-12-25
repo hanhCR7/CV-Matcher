@@ -163,15 +163,11 @@ export default function AdminOverviewPage() {
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-danger/25 bg-danger-soft px-3 py-0.75 text-xs font-semibold text-danger">
-            <span className="h-1.75 w-1.75 rounded-full bg-danger" aria-hidden="true" />
-            <span>Bàn điều hành hệ thống · RBAC & Audit</span>
-          </div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-[27px]">
-            Tổng quan quản trị hệ thống
+          <h1 className="font-display text-2xl font-bold tracking-tight text-ink sm:text-[26px]">
+            Quản trị hệ thống
           </h1>
-          <p className="mt-1.5 text-sm text-soft">
-            Giám sát phân quyền tài khoản, xét duyệt yêu cầu Nhà tuyển dụng và theo dõi toàn bộ hoạt động sàng lọc AI.
+          <p className="mt-1 text-sm text-soft">
+            Quản lý tài khoản, duyệt yêu cầu Nhà tuyển dụng và xem nhật ký hoạt động.
           </p>
         </div>
 
@@ -180,7 +176,7 @@ export default function AdminOverviewPage() {
             Làm mới
           </Button>
           <ButtonLink href="/jobs" small>
-            Mở bàn tuyển dụng →
+            Về trang tuyển dụng →
           </ButtonLink>
         </div>
       </div>
@@ -191,17 +187,17 @@ export default function AdminOverviewPage() {
         </div>
       )}
 
-      {/* ==================== TOP BENTO: SYSTEM PULSE + SPATIAL APPROVAL STACK ==================== */}
+      {/* ==================== TOP OVERVIEW ==================== */}
       <section className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-[1.42fr_1fr]">
-        {/* Left Bento: 4 KPIs + User Role Distribution Bar */}
-        <div className="bento-float p-5 sm:p-5.5">
+        {/* Left: 4 KPIs + User Role Distribution Bar */}
+        <div className="bento-float p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="font-display text-[15px] font-bold text-ink">
-                Chỉ số sức khỏe & Phân bổ người dùng
+                Thống kê người dùng
               </h2>
               <p className="mt-0.5 text-xs text-soft">
-                Tổng hợp thời gian thực trên toàn bộ tài khoản và vị trí JD
+                Dữ liệu tài khoản và vị trí trong hệ thống
               </p>
             </div>
             <Chip tone="positive" className="tabular-nums">

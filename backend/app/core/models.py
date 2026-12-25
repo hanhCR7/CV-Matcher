@@ -60,11 +60,13 @@ class MatchResult(BaseModel):
     final_score: float  # 0-100, weighted combination
     matched_skills: List[str] = Field(default_factory=list)
     missing_required_skills: List[str] = Field(default_factory=list)
+    preferred_matched_skills: List[str] = Field(default_factory=list)
+    preferred_skill_score: Optional[float] = None
     experience_fit: str = ""  # short verdict e.g. "Đáp ứng (5/3 năm yêu cầu)"
     strengths: List[str] = Field(default_factory=list)
     concerns: List[str] = Field(default_factory=list)
     explanation: str = ""
-    recommendation: str = ""  # "Nên phỏng vấn" / "Cân nhắc" / "Không phù hợp"
+    recommendation: str = ""  # "Rất phù hợp" / "Phù hợp" / "Cân nhắc" / "Chưa phù hợp"
     warnings: List[str] = Field(default_factory=list)  # cảnh báo: prompt injection, lệch điểm Embedding/LLM
 
 
@@ -125,6 +127,25 @@ class CandidateOut(BaseModel):
     contact_email: str = ""
     last_notified_status: Optional[str] = None
     last_notified_at: Optional[datetime] = None
+    storage_key: Optional[str] = None
+    consent_at: Optional[datetime] = None
+
+
+class CandidateFileUrlOut(BaseModel):
+    url: str
+    filename: str
+    expires_in: int = 300
+
+
+class TalentPoolMatch(BaseModel):
+    candidate_id: str
+    source_job_id: str
+    full_name: str
+    email: str = ""
+    skills: List[str] = Field(default_factory=list)
+    matched_skills: List[str] = Field(default_factory=list)
+    similarity_score: float
+    status: str = "new"
 
 
 class UpdateCandidateRequest(BaseModel):

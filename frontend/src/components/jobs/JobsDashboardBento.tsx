@@ -29,7 +29,7 @@ export interface DashboardStats {
   managedCandidates: number;
   byStatus: Record<CandidateStatus, number>;
   avgScore: number | null;
-  topRecentCandidate: { job: Job; candidate: Candidate } | null;
+  topCandidates: { job: Job; candidate: Candidate }[];
   jobsWithNew: { job: Job; newCount: number }[];
   scarceSkills: ScarceSkillStat[];
 }
@@ -126,6 +126,17 @@ export function PipelineBar({
   );
 }
 
+const CANDIDATE_STATUS_CHIP_TONE: Record<
+  CandidateStatus,
+  "default" | "accent" | "amber" | "positive" | "danger"
+> = {
+  new: "amber",
+  shortlisted: "accent",
+  interview: "positive",
+  hired: "positive",
+  rejected: "default",
+};
+
 export function JobsHeroBento({
   stats,
   userRole,
@@ -143,119 +154,103 @@ export function JobsHeroBento({
   onToggleNeedsTriage: () => void;
   onChangeStageLens: (next: CandidateStatus | "all") => void;
 }) {
-  const needsTriageJobCount = stats.jobsWithNew.length;
   const activePipelineCount =
     stats.byStatus.shortlisted + stats.byStatus.interview + stats.byStatus.hired;
 
   return (
     <section
-      aria-label="Tổng quan phễu tuyển dụng và hàng đợi ưu tiên"
-      className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-[1.42fr_1fr]"
+      aria-label="Tổng quan tuyển dụng và ứng viên nổi bật"
+      className="mt-4 grid grid-cols-1 gap-3.5 lg:grid-cols-[1.38fr_1fr]"
     >
-      {/* Left Bento: Bức tranh toàn cảnh phễu tuyển dụng */}
-      <div className="bento-float p-5 sm:p-5.5">
-        <div className="flex flex-wrap items-start justify-between gap-2.5">
+      {/* Left: Tổng quan tuyển dụng (thu gọn để thấy hàng thẻ đầu tiên) */}
+      <div className="bento-float flex flex-col justify-between p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="font-display text-[15px] font-bold text-ink">
-              Bức tranh toàn cảnh phễu tuyển dụng
+            <h2 className="font-display text-sm font-bold text-ink">
+              Tổng quan tuyển dụng
             </h2>
-            <p className="mt-0.5 text-xs text-soft">
-              Tổng hợp trực tiếp từ{" "}
-              <b className="tabular-nums text-ink">{stats.managedJobsCount}</b> vị trí bạn quản lý
+            <p className="text-xs text-soft">
+              Từ <b className="tabular-nums text-ink">{stats.managedJobsCount}</b> vị trí bạn phụ trách
             </p>
           </div>
           {stats.avgScore !== null ? (
             <Chip tone="positive" className="font-semibold tabular-nums">
-              Điểm khớp TB: {stats.avgScore.toFixed(1)}/100
+              TB {stats.avgScore.toFixed(1)}/100
             </Chip>
           ) : (
-            <Chip>Sẵn sàng nhận CV</Chip>
+            <Chip>Chưa có CV</Chip>
           )}
         </div>
 
-        {/* 4 KPI Boxes */}
-        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="rounded-[12px] border border-line bg-subtle/45 px-3 py-2.5">
-            <div className="text-[11.5px] font-semibold text-soft">Vị trí đang mở</div>
-            <div className="mt-1 flex items-baseline justify-between gap-1.5">
-              <span className="font-display text-2xl font-bold tabular-nums text-ink">
-                {stats.totalJobs}
-              </span>
-              {userRole === "recruiter" && (
-                <span className="rounded-[5px] bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-accent">
-                  {mineCount} của bạn
-                </span>
-              )}
+        {/* 4 KPIs gọn gàng */}
+        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div className="rounded-[10px] px-2 py-1.5">
+            <div className="font-display text-2xl font-bold tabular-nums leading-none text-ink">
+              {stats.totalJobs}
             </div>
+            <div className="mt-1 text-xs font-medium text-soft">Vị trí mở</div>
+            {userRole === "recruiter" && (
+              <div className="mt-0.5 text-[11px] font-medium tabular-nums text-accent">
+                {mineCount} của bạn
+              </div>
+            )}
           </div>
 
-          <div className="rounded-[12px] border border-line bg-subtle/45 px-3 py-2.5">
-            <div className="text-[11.5px] font-semibold text-soft">Tổng CV đã chấm</div>
-            <div className="mt-1 flex items-baseline justify-between gap-1.5">
-              <span className="font-display text-2xl font-bold tabular-nums text-ink">
-                {stats.totalSystemCvs}
-              </span>
-              <span className="rounded-[5px] bg-positive-soft px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-positive">
-                AI Hybrid
-              </span>
+          <div className="rounded-[10px] px-2 py-1.5">
+            <div className="font-display text-2xl font-bold tabular-nums leading-none text-ink">
+              {stats.totalSystemCvs}
             </div>
+            <div className="mt-1 text-xs font-medium text-soft">CV đã chấm</div>
           </div>
 
           <button
             type="button"
             onClick={onToggleNeedsTriage}
-            className={`cursor-pointer rounded-[12px] border px-3 py-2.5 text-left transition-colors ${
+            className={`cursor-pointer rounded-[10px] border px-2.5 py-1.5 text-left transition-colors ${
               stats.byStatus.new > 0
-                ? "border-amber/35 bg-amber-soft hover:border-amber"
-                : "border-line bg-subtle/45 hover:border-line-strong"
+                ? "border-amber/30 bg-amber-soft/75 hover:border-amber"
+                : "border-transparent hover:bg-subtle/60"
             }`}
           >
-            <div
-              className={`text-[11.5px] font-semibold ${
-                stats.byStatus.new > 0 ? "text-amber" : "text-soft"
-              }`}
-            >
-              CV mới chờ lọc
-            </div>
-            <div className="mt-1 flex items-baseline justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
               <span
-                className={`font-display text-2xl font-bold tabular-nums ${
+                className={`font-display text-2xl font-bold tabular-nums leading-none ${
                   stats.byStatus.new > 0 ? "text-amber" : "text-ink"
                 }`}
               >
                 {stats.byStatus.new}
               </span>
-              <span
-                className={`rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-semibold ${
-                  stats.byStatus.new > 0 ? "bg-amber/15 text-amber" : "bg-subtle text-soft"
-                }`}
-              >
-                {stats.byStatus.new > 0 ? "Cần xử lý" : "Đã sạch"}
-              </span>
+              {stats.byStatus.new > 0 && (
+                <span className="h-1.75 w-1.75 rounded-full bg-amber" aria-hidden="true" />
+              )}
+            </div>
+            <div
+              className={`mt-1 text-xs font-medium ${
+                stats.byStatus.new > 0 ? "text-amber" : "text-soft"
+              }`}
+            >
+              CV chờ lọc
             </div>
           </button>
 
-          <div className="rounded-[12px] border border-line bg-subtle/45 px-3 py-2.5">
-            <div className="text-[11.5px] font-semibold text-soft">Shortlist & PV</div>
-            <div className="mt-1 flex items-baseline justify-between gap-1.5">
-              <span className="font-display text-2xl font-bold tabular-nums text-positive">
-                {activePipelineCount}
-              </span>
-              {stats.managedCandidates > 0 && (
-                <span className="rounded-[5px] bg-positive-soft px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-positive">
-                  {Math.round((activePipelineCount / stats.managedCandidates) * 100)}%
-                </span>
-              )}
+          <div className="rounded-[10px] px-2 py-1.5">
+            <div className="font-display text-2xl font-bold tabular-nums leading-none text-positive">
+              {activePipelineCount}
             </div>
+            <div className="mt-1 text-xs font-medium text-soft">Shortlist & PV</div>
+            {stats.managedCandidates > 0 && (
+              <div className="mt-0.5 text-[11px] font-medium tabular-nums text-positive">
+                {Math.round((activePipelineCount / stats.managedCandidates) * 100)}%
+              </div>
+            )}
           </div>
         </div>
 
         {/* Interactive Stacked Pipeline Bar */}
-        <div className="mt-4 border-t border-line pt-3.5">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-ink">
-              Phân bổ trạng thái{" "}
-              <span className="tabular-nums">{stats.managedCandidates}</span> hồ sơ quản lý
+        <div className="mt-3 border-t border-line pt-2.5">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-ink">
+              Phân bổ <span className="tabular-nums">{stats.managedCandidates}</span> hồ sơ
             </span>
             {stageLens !== "all" ? (
               <button
@@ -263,11 +258,11 @@ export function JobsHeroBento({
                 onClick={() => onChangeStageLens("all")}
                 className="cursor-pointer font-semibold text-accent hover:underline"
               >
-                Đang lọc: {CANDIDATE_STATUS_LABEL[stageLens]} (Bỏ lọc)
+                Lọc: {CANDIDATE_STATUS_LABEL[stageLens]} (Bỏ lọc)
               </button>
             ) : (
-              <span className="text-[11.5px] text-soft">
-                Bấm vào từng chặng để lọc vị trí tương ứng
+              <span className="text-xs text-soft">
+                Bấm chặng để lọc
               </span>
             )}
           </div>
@@ -276,12 +271,13 @@ export function JobsHeroBento({
             total={stats.managedCandidates}
             byStatus={stats.byStatus}
             loading={pulseLoading}
+            compact
           />
 
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs">
+          <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
             {(
               [
-                { key: "new", color: "bg-slate-500", label: "Mới nộp" },
+                { key: "new", color: "bg-slate-500", label: "Mới" },
                 { key: "shortlisted", color: "bg-accent", label: "Shortlist" },
                 { key: "interview", color: "bg-amber", label: "Phỏng vấn" },
                 { key: "hired", color: "bg-positive", label: "Trúng tuyển" },
@@ -313,99 +309,55 @@ export function JobsHeroBento({
         </div>
       </div>
 
-      {/* Right Bento: Hàng đợi ưu tiên xếp lớp không gian 3D */}
-      <div className="bento-float bento-triage-deck flex flex-col justify-between p-5 sm:p-5.5">
-        <div>
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="font-display text-[15px] font-bold text-ink">
-                Hàng đợi ưu tiên & Ứng viên nổi bật
-              </h2>
-              <p className="mt-0.5 text-xs text-soft">
-                Điểm nóng cần quyết định nhanh để không lỡ ứng viên tốt
-              </p>
-            </div>
-            {needsTriageJobCount > 0 ? (
-              <Chip tone="amber">{needsTriageJobCount} JD chờ lọc</Chip>
-            ) : (
-              <Chip tone="positive">Ổn định</Chip>
-            )}
+      {/* Right Panel: Top 3 Ứng viên nổi bật kèm trạng thái rõ ràng */}
+      <div className="bento-float flex flex-col p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-sm font-bold text-ink">
+              Ứng viên nổi bật
+            </h2>
+            <p className="text-xs text-soft">
+              Ưu tiên hồ sơ chờ duyệt và điểm cao nhất
+            </p>
           </div>
-
-          <div className="spatial-perspective relative my-3.5 flex h-21 items-center justify-center">
-            <div
-              aria-hidden="true"
-              className="spatial-stack-back pointer-events-none absolute h-16 w-[90%] rounded-[12px] border border-line bg-card shadow-xs"
-            />
-            <div
-              aria-hidden="true"
-              className="spatial-stack-mid pointer-events-none absolute h-16 w-[95%] rounded-[12px] border border-line bg-card shadow-xs"
-            />
-            {stats.topRecentCandidate ? (
-              <Link
-                href={`/jobs/${stats.topRecentCandidate.job.id}`}
-                className="spatial-stack-front overlay-glass relative z-10 flex w-full items-center justify-between gap-3 rounded-[12px] border border-accent/30 px-3.5 py-2.5"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="shrink-0 font-display text-lg font-bold tabular-nums text-positive">
-                    {Math.round(stats.topRecentCandidate.candidate.match.final_score)}
-                    <span className="text-[11px] font-normal text-muted">/100</span>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-bold text-ink">
-                      {stats.topRecentCandidate.candidate.parsed.full_name ||
-                        stats.topRecentCandidate.candidate.filename}
-                    </div>
-                    <div className="truncate text-[11px] text-soft">
-                      {stats.topRecentCandidate.job.title} · Đạt{" "}
-                      {stats.topRecentCandidate.candidate.match.matched_skills.length}/
-                      {stats.topRecentCandidate.candidate.match.matched_skills.length +
-                        stats.topRecentCandidate.candidate.match.missing_required_skills.length}{" "}
-                      bắt buộc
-                    </div>
-                  </div>
-                </div>
-                <Chip tone="positive" className="shrink-0">
-                  Đỉnh điểm AI
-                </Chip>
-              </Link>
-            ) : (
-              <div className="spatial-stack-front overlay-glass relative z-10 flex w-full items-center justify-between gap-3 rounded-[12px] border px-3.5 py-3 text-xs text-soft">
-                <span>
-                  {pulseLoading
-                    ? "Đang tổng hợp điểm AI của các hồ sơ ứng viên…"
-                    : "Tải CV ứng viên vào một vị trí để AI xếp hạng hồ sơ dẫn đầu tại đây."}
-                </span>
-              </div>
-            )}
-          </div>
+          {stats.jobsWithNew.length > 0 && (
+            <Chip tone="amber">{stats.jobsWithNew.length} vị trí có CV mới</Chip>
+          )}
         </div>
 
-        <div className="flex flex-col gap-2">
-          {stats.jobsWithNew.slice(0, 2).map(({ job, newCount }) => (
-            <Link
-              key={job.id}
-              href={`/jobs/${job.id}`}
-              className="flex items-center justify-between gap-2.5 rounded-[10px] border border-line bg-card px-3 py-2 text-xs transition-colors hover:border-accent/40 hover:bg-subtle/40"
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <Chip tone="accent" className="shrink-0 font-semibold">
-                  Sàng lọc 1-Click
-                </Chip>
-                <span className="truncate font-semibold text-ink">
-                  {job.title} có <b className="text-amber">{newCount} CV mới</b>
-                </span>
-              </div>
-              <span className="shrink-0 font-semibold text-accent">Mở lọc →</span>
-            </Link>
-          ))}
-
-          {stats.jobsWithNew.length === 0 && (
-            <div className="flex items-center justify-between gap-2.5 rounded-[10px] border border-line bg-card px-3 py-2 text-xs text-soft">
-              <span>Toàn bộ hồ sơ mới nộp trên các vị trí của bạn đã được phân loại.</span>
-              <Link href="/jobs/new" className="shrink-0 font-semibold text-accent hover:underline">
-                + Đăng JD
-              </Link>
+        <div className="mt-2.5 flex flex-1 flex-col justify-center gap-2">
+          {stats.topCandidates.length > 0 ? (
+            stats.topCandidates.map(({ job, candidate }) => {
+              const st: CandidateStatus = candidate.status ?? "new";
+              return (
+                <Link
+                  key={candidate.id}
+                  href={`/jobs/${job.id}`}
+                  className="flex items-center justify-between gap-2.5 rounded-[10px] border border-line bg-subtle/35 px-3 py-2 transition-colors hover:border-line-strong hover:bg-subtle/70"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="w-11 shrink-0 text-right font-display text-sm font-bold tabular-nums text-positive">
+                      {Math.round(candidate.match.final_score)}
+                      <span className="text-[11px] font-normal text-muted">đ</span>
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-[13px] font-semibold text-ink">
+                        {candidate.parsed.full_name || candidate.filename}
+                      </div>
+                      <div className="truncate text-xs text-soft">{job.title}</div>
+                    </div>
+                  </div>
+                  <Chip tone={CANDIDATE_STATUS_CHIP_TONE[st]} className="shrink-0">
+                    {CANDIDATE_STATUS_LABEL[st]}
+                  </Chip>
+                </Link>
+              );
+            })
+          ) : (
+            <div className="rounded-[10px] border border-dashed border-line bg-subtle/30 px-3.5 py-5 text-center text-xs text-soft">
+              {pulseLoading
+                ? "Đang tải dữ liệu ứng viên…"
+                : "Chưa có hồ sơ ứng viên nào được chấm điểm."}
             </div>
           )}
         </div>
@@ -424,17 +376,16 @@ export function ScarceSkillsRadar({
   if (!scarceSkills.length) return null;
 
   return (
-    <section className="bento-float mt-6 p-5 sm:p-5.5">
+    <section className="bento-float mt-6 p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="font-display text-[15px] font-bold text-ink">
-            Radar kỹ năng bắt buộc khan hiếm nhất trên các vị trí đang tuyển
+            Kỹ năng thiếu nhiều nhất
           </h2>
           <p className="mt-0.5 text-xs text-soft">
-            Tỷ lệ hồ sơ ứng viên hiện tại đang thiếu so với yêu cầu bắt buộc của JD — bấm vào kỹ năng để lọc nhanh các vị trí liên quan
+            Bấm vào một kỹ năng để lọc nhanh các vị trí liên quan
           </p>
         </div>
-        <Chip tone="danger">Điểm nghẽn nguồn CV</Chip>
       </div>
 
       <div className="mt-4 grid gap-3.5 sm:grid-cols-2">

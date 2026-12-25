@@ -195,6 +195,7 @@ export function CvUpload({
   const [error, setError] = useState("");
   const [fileErrors, setFileErrors] = useState<UploadError[]>([]);
   const [ok, setOk] = useState("");
+  const [consentAccepted, setConsentAccepted] = useState(true);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -252,7 +253,7 @@ export function CvUpload({
     setUploadItems([]);
     setProgress({ done: 0, total: files.length });
     try {
-      const res = await uploadCandidates(jobId, files);
+      const res = await uploadCandidates(jobId, files, consentAccepted);
       if (res.uploads?.length && !res.candidates?.length) {
         // Chế độ bất đồng bộ (HTTP 202): CV nằm trong hàng đợi, theo dõi tiến độ từng file rồi nạp kết quả.
         const finished = await waitForUploads(res.uploads);
@@ -306,6 +307,18 @@ export function CvUpload({
         onFiles={upload}
         onRejected={(names) => setError(`Đã bỏ qua định dạng chưa hỗ trợ: ${names.join(", ")}`)}
       />
+      <label className="mt-2 flex cursor-pointer items-start gap-2 text-xs text-soft">
+        <input
+          type="checkbox"
+          checked={consentAccepted}
+          onChange={(e) => setConsentAccepted(e.target.checked)}
+          className="mt-0.5 h-3.5 w-3.5 rounded border-line-strong accent-accent"
+          data-testid="upload-consent-checkbox"
+        />
+        <span>
+          Tôi xác nhận đồng ý để hệ thống xử lý dữ liệu cá nhân trong CV bằng AI để đối chiếu với vị trí tuyển dụng này.
+        </span>
+      </label>
       <div className="mt-3 empty:hidden">
         {busyCount > 0 && (
           <div className="surface-card mb-3 px-4 py-3" data-testid="cv-upload-progress">

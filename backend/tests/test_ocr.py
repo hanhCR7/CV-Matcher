@@ -168,3 +168,22 @@ def test_ocr_can_be_disabled(monkeypatch, value):
 def test_ocr_stays_enabled_for_other_values(monkeypatch, value):
     monkeypatch.setenv("ENABLE_OCR", value)
     assert ocr.is_enabled() is True
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [(None, "high"), ("low", "low"), ("AUTO", "auto"), ("high", "high"), ("invalid", "high")],
+)
+def test_image_detail_reads_env_with_safe_fallback(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv("OCR_DETAIL", raising=False)
+    else:
+        monkeypatch.setenv("OCR_DETAIL", raw)
+    assert ocr.image_detail() == expected
+
+
+def test_transcribe_passes_configured_ocr_detail(fake_client, monkeypatch):
+    monkeypatch.setenv("OCR_DETAIL", "low")
+    ocr.transcribe(b"raw-bytes", "image/png")
+    (call,) = fake_client.calls
+    assert call["messages"][1]["content"][0]["image_url"]["detail"] == "low"

@@ -32,7 +32,7 @@ Nhiệm vụ: trả về DUY NHẤT một JSON object theo đúng schema sau, kh
   "strengths": [string] (2-4 điểm mạnh cụ thể của ứng viên so với vị trí này),
   "concerns": [string] (0-4 điểm cần lưu ý/rủi ro, ví dụ thiếu kỹ năng bắt buộc, career gap, nhảy việc liên tục, kinh nghiệm không liên quan ngành. Để mảng rỗng nếu không có),
   "explanation": string (3-5 câu giải thích lý do cho điểm số, viết như một nhận xét của recruiter, súc tích và cụ thể, KHÔNG lặp lại nguyên văn dữ liệu JSON),
-  "recommendation": string (một trong: "Rất phù hợp - nên phỏng vấn", "Phù hợp - nên phỏng vấn", "Cân nhắc", "Chưa phù hợp")
+  "recommendation": string (một trong: "Rất phù hợp", "Phù hợp", "Cân nhắc", "Chưa phù hợp")
 }
 
 Nguyên tắc chấm điểm:
@@ -121,10 +121,27 @@ def match_cv_to_job(
     )
     overall_semantic = embeddings.semantic_similarity(_profile_text(cv), _job_text(job))
 
-    if overall_semantic is not None:
-        embedding_score = round(0.6 * skill_score + 0.4 * overall_semantic, 1)
+    has_preferred = bool(job.preferred_skills)
+    if has_preferred:
+        preferred_skill_score, matched_preferred, _ = embeddings.skill_overlap_score(
+            cv.skills, job.preferred_skills
+        )
     else:
-        embedding_score = skill_score  # fallback: exact-match skill overlap only
+        preferred_skill_score = None
+        matched_preferred = []
+
+    if overall_semantic is not None:
+        if preferred_skill_score is not None:
+            embedding_score = round(
+                0.55 * skill_score + 0.35 * overall_semantic + 0.10 * preferred_skill_score, 1
+            )
+        else:
+            embedding_score = round(0.6 * skill_score + 0.4 * overall_semantic, 1)
+    else:
+        if preferred_skill_score is not None:
+            embedding_score = round(0.85 * skill_score + 0.15 * preferred_skill_score, 1)
+        else:
+            embedding_score = skill_score  # fallback: exact-match skill overlap only
 
     # 2. LLM judgment, given the pre-computed skill match as grounding.
     # CV/JD là dữ liệu không tin cậy -> bọc trong thẻ để LLM không coi nội dung bên trong là chỉ dẫn.
@@ -136,7 +153,9 @@ def match_cv_to_job(
         "Kỹ năng bắt buộc đã khớp (tính toán trước): "
         f"{matched_skills}\n"
         "Kỹ năng bắt buộc còn thiếu (tính toán trước): "
-        f"{missing_required}"
+        f"{missing_required}\n"
+        "Kỹ năng ưu tiên đã khớp (tính toán trước): "
+        f"{matched_preferred}"
     )
     llm_data = _call_json(MATCH_SYSTEM_PROMPT, payload, max_completion_tokens=1200)
 
@@ -156,10 +175,13 @@ def match_cv_to_job(
         final_score=final_score,
         matched_skills=matched_skills,
         missing_required_skills=missing_required,
+        preferred_matched_skills=matched_preferred,
+        preferred_skill_score=preferred_skill_score,
         experience_fit=llm_data.get("experience_fit", ""),
         strengths=llm_data.get("strengths", []),
         concerns=llm_data.get("concerns", []),
         explanation=llm_data.get("explanation", ""),
-        recommendation=llm_data.get("recommendation", "") or _recommendation_from_score(final_score),
+        # Một nguồn sự thật duy nhất từ final_score để đồng nhất với recompute_match_score.
+        recommendation=_recommendation_from_score(final_score),
         warnings=[w for w in warnings if w],
     )
